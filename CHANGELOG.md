@@ -7,28 +7,20 @@ This project follows a simplified version of the guidelines from
 
 ## [Unreleased]
 
-### Added
-- Added privacy-safe native debug logging for authentication, robot polling,
-  commands, and map-boundary requests.
+### Fixed
+- Fixed authentication and setup failures affecting VR200 and VR300 robots.
+- Improved handling of robot connection failures.
 
 ### Changed
-- Authentication errors now distinguish OTP token failures, robot-list request
-  failures, and invalid robot-list responses.
-- Repeated robot communication failures produce one warning until communication
-  succeeds again, while detailed flow and timing data remains on debug level.
+- Improved error messages and debug logging.
+- Reduced repeated warnings when a robot is unreachable.
 
-### Fixed
-- Updated the MyKobold Auth0 client ID used for new OTP logins; @beckerpa confirmed
-  successful authentication and robot discovery with two VR200s, without needing
-  the `/dashboard` fallback.
-- Treat missing robot `traits` as an empty list while preserving existing lists
-  and rejecting invalid values. Thanks to @beckerpa for extensive testing,
-  independently identifying the remaining setup failure, and successfully testing
-  this solution: both VR200 devices were created with three entities each and
-  reported `docked`. Practical control-command tests and VR300 confirmation are
-  still pending.
-- Added a validated, session-cached `/dashboard` compatibility fallback when the
-  primary Vorwerk robot-list endpoint specifically returns HTTP 401.
+### Thanks
+Special thanks to @beckerpa for his extensive testing,
+identifying the missing robot data, and helping resolve
+the setup issue.
+
+Thanks to @noehr2 for confirming the fix on a VR300.
 
 ## [2026.10.1] - 2026-10-13
 
