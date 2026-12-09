@@ -7,15 +7,18 @@ import logging
 from unittest.mock import MagicMock, call, patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_CODE, CONF_EMAIL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pybotvac.exceptions import NeatoException
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from requests import HTTPError
 
 from custom_components.vorwerk.config_flow import (
+    ROBOT_LIST_ENDPOINT,
     ROBOT_LIST_FALLBACK_ENDPOINT,
     VorwerkRobotListError,
     VorwerkRobotListResponseError,
@@ -192,6 +195,132 @@ def _robot_payload() -> dict[str, object]:
         "traits": ["maps"],
         "nucleo_url": "https://example.invalid",
     }
+
+
+@pytest.mark.parametrize("endpoint", [ROBOT_LIST_ENDPOINT, ROBOT_LIST_FALLBACK_ENDPOINT])
+@pytest.mark.parametrize("traits", [None, [], ["maps", "schedule"]])
+def test_robot_traits_missing_or_valid(endpoint: str, traits: list | None) -> None:
+    """Default omitted traits and preserve valid lists in both response layouts."""
+    robot = _robot_payload()
+    if traits is None:
+        del robot["traits"]
+    else:
+        robot["traits"] = traits
+    response = MagicMock()
+    response.json.return_value = (
+        [robot] if endpoint == ROBOT_LIST_ENDPOINT else {"robots": [robot]}
+    )
+
+    robots = VorwerkSession._validate_robot_list_response(response, endpoint)
+
+    assert robots == [
+        {
+            "name": robot["name"],
+            "serial": robot["serial"],
+            "secret": robot["secret_key"],
+            "traits": [] if traits is None else traits,
+            "endpoint": robot["nucleo_url"],
+        }
+    ]
+    if traits is not None:
+        assert robots[0]["traits"] is traits
+
+
+@pytest.mark.parametrize("endpoint", [ROBOT_LIST_ENDPOINT, ROBOT_LIST_FALLBACK_ENDPOINT])
+@pytest.mark.parametrize("traits", [None, "maps", {}, 0, False])
+def test_explicit_invalid_robot_traits_are_rejected(
+    endpoint: str, traits: object
+) -> None:
+    """An explicitly invalid traits value must not default to an empty list."""
+    robot = {**_robot_payload(), "traits": traits}
+    response = MagicMock()
+    response.json.return_value = (
+        [robot] if endpoint == ROBOT_LIST_ENDPOINT else {"robots": [robot]}
+    )
+
+    with pytest.raises(VorwerkRobotListResponseError):
+        VorwerkSession._validate_robot_list_response(response, endpoint)
+
+
+@pytest.mark.parametrize("field", ["name", "serial", "secret_key", "nucleo_url"])
+@pytest.mark.parametrize("missing", [True, False])
+def test_missing_traits_do_not_relax_other_robot_validation(
+    field: str, missing: bool
+) -> None:
+    """Other fields remain required and type-checked when traits are omitted."""
+    robot = _robot_payload()
+    del robot["traits"]
+    if missing:
+        del robot[field]
+    else:
+        robot[field] = None
+    response = MagicMock()
+    response.json.return_value = [robot]
+
+    with pytest.raises(VorwerkRobotListResponseError):
+        VorwerkSession._validate_robot_list_response(response, ROBOT_LIST_ENDPOINT)
+
+
+async def test_setup_multiple_robots_without_traits(hass: HomeAssistant) -> None:
+    """Set up two robots from raw cloud data through device and entity creation."""
+    cloud_robots = []
+    robots = []
+    for name, serial in (("Upstairs", "VR200-1234"), ("Downstairs", "VR200-5678")):
+        payload = {**_robot_payload(), "name": name, "serial": serial}
+        del payload["traits"]
+        cloud_robots.append(payload)
+        robot = MagicMock()
+        robot.name = name
+        robot.serial = serial
+        robot.state = {"state": 1, "details": {"charge": 80, "isDocked": True}}
+        robot.get_general_info.return_value.json.return_value = {
+            "data": {"model": "VR200", "firmware": "test"}
+        }
+        robots.append(robot)
+    response = MagicMock()
+    response.json.return_value = cloud_robots
+
+    def exchange_token(session: VorwerkSession, email: str, code: str) -> None:
+        session._token = {"id_token": "test-token"}
+
+    with (
+        patch.object(VorwerkSession, "send_email_otp"),
+        patch.object(VorwerkSession, "fetch_token_passwordless", exchange_token),
+        patch.object(VorwerkSession, "get", return_value=response) as get,
+        patch("custom_components.vorwerk.Robot", side_effect=robots) as robot_class,
+    ):
+        form = await hass.config_entries.flow.async_init(
+            VORWERK_DOMAIN,
+            context={"source": SOURCE_USER},
+            data={CONF_EMAIL: "owner@example.com"},
+        )
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], {CONF_CODE: "123456"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    assert entry.state is ConfigEntryState.LOADED
+    assert [robot["traits"] for robot in entry.data[VORWERK_ROBOTS]] == [[], []]
+    assert len(entry.runtime_data.robots) == 2
+    get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
+    assert robot_class.call_count == 2
+    assert all(call.kwargs["traits"] == [] for call in robot_class.call_args_list)
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert len(devices) == 2
+    assert len(entities) == 6
+    for device in devices:
+        device_entities = [
+            entity for entity in entities if entity.device_id == device.id
+        ]
+        assert {entity.domain for entity in device_entities} == {
+            "vacuum", "sensor", "switch"
+        }
+        vacuum = next(entity for entity in device_entities if entity.domain == "vacuum")
+        assert hass.states.get(vacuum.entity_id).state == "docked"
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 def _http_neato_error(status_code: int) -> NeatoException:

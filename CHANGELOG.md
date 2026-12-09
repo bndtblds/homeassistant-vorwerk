@@ -18,8 +18,15 @@ This project follows a simplified version of the guidelines from
   succeeds again, while detailed flow and timing data remains on debug level.
 
 ### Fixed
-- Provisionally updated the MyKobold Auth0 client ID used for new OTP logins;
-  practical confirmation with this integration is still pending.
+- Updated the MyKobold Auth0 client ID used for new OTP logins; @beckerpa confirmed
+  successful authentication and robot discovery with two VR200s, without needing
+  the `/dashboard` fallback.
+- Treat missing robot `traits` as an empty list while preserving existing lists
+  and rejecting invalid values. Thanks to @beckerpa for extensive testing,
+  independently identifying the remaining setup failure, and successfully testing
+  this solution: both VR200 devices were created with three entities each and
+  reported `docked`. Practical control-command tests and VR300 confirmation are
+  still pending.
 - Added a validated, session-cached `/dashboard` compatibility fallback when the
   primary Vorwerk robot-list endpoint specifically returns HTTP 401.
 

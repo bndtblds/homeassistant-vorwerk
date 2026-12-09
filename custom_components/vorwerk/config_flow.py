@@ -312,7 +312,7 @@ class VorwerkSession(pybotvac.PasswordlessSession):
                 name = robot["name"]
                 serial = robot["serial"]
                 secret = robot["secret_key"]
-                traits = robot["traits"]
+                traits = robot.get("traits", [])
                 robot_endpoint = robot["nucleo_url"]
             except KeyError as err:
                 raise VorwerkRobotListResponseError from err
