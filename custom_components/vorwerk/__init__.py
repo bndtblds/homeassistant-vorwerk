@@ -20,6 +20,7 @@ from homeassistant.helpers.typing import ConfigType
 from pybotvac.exceptions import NeatoException, NeatoRobotException
 from pybotvac.robot import Robot
 from pybotvac.vorwerk import Vorwerk
+from requests import RequestException
 
 from .const import (
     ACTION,
@@ -44,6 +45,7 @@ from .const import (
     VORWERK_ROBOTS,
 )
 from .coordinator import VorwerkDataUpdateCoordinator
+from .diagnostics import exception_summary, robot_log_id, timed_robot_call
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,7 +131,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> b
 
 async def async_unload_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> bool:
     """Unload a Vorwerk config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        for runtime in entry.runtime_data.robots:
+            runtime.state.diagnostic_failures = None
+    return unloaded
 
 
 async def _async_migrate_schedule_switch_entities(
@@ -277,8 +283,10 @@ async def _async_create_robots(
                 for robot_config in robot_configs
             )
         )
-    except NeatoException as err:
-        raise ConfigEntryNotReady("Unable to connect to Vorwerk robots") from err
+    except (NeatoException, RequestException) as err:
+        raise ConfigEntryNotReady(
+            f"Unable to connect to Vorwerk robots ({exception_summary(err)})"
+        ) from None
 
 
 class VorwerkRobotState:
@@ -289,6 +297,7 @@ class VorwerkRobotState:
         self.robot = robot
         self.robot_state: dict[str, Any] = {}
         self.robot_info: dict[str, Any] = {}
+        self.diagnostic_failures: set[str] | None = set()
 
     @property
     def available(self) -> bool:
@@ -297,7 +306,7 @@ class VorwerkRobotState:
 
     def update(self) -> None:
         """Refresh robot information and state from the API."""
-        _LOGGER.debug("Refreshing Vorwerk robot state for %s", self.robot.name)
+        _LOGGER.debug("Refreshing Vorwerk robot state for %s", robot_log_id(self.robot))
         self._update_robot_info()
         self._update_robot_state()
 
@@ -307,9 +316,18 @@ class VorwerkRobotState:
             return
 
         try:
-            response_data = self.robot.get_general_info().json().get("data")
+            response_data = (
+                timed_robot_call(
+                    _LOGGER,
+                    self.robot,
+                    "get_general_info",
+                    self.robot.get_general_info,
+                    failures=self.diagnostic_failures,
+                )
+                .json()
+                .get("data")
+            )
         except NeatoRobotException:
-            _LOGGER.warning("Unable to fetch robot information for %s", self.robot.name)
             return
 
         if isinstance(response_data, dict):
@@ -318,14 +336,20 @@ class VorwerkRobotState:
     def _update_robot_state(self) -> None:
         """Fetch the latest dynamic robot state."""
         try:
-            state = self.robot.state
+            state = timed_robot_call(
+                _LOGGER,
+                self.robot,
+                "get_robot_state",
+                lambda: self.robot.state,
+                failures=self.diagnostic_failures,
+            )
         except NeatoRobotException:
             self.robot_state = {}
             raise
 
         if isinstance(state, dict):
             self.robot_state = state
-            _LOGGER.debug("Vorwerk state for %s: %s", self.robot.name, state)
+            _LOGGER.debug("Vorwerk state refreshed for %s", robot_log_id(self.robot))
             return
 
         self.robot_state = {}

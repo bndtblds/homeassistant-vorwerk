@@ -10,6 +10,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pybotvac.exceptions import NeatoException
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from requests import ConnectionError as RequestsConnectionError
+from requests import HTTPError, Timeout
 
 from custom_components.vorwerk import VorwerkRobotState
 from custom_components.vorwerk.coordinator import VorwerkDataUpdateCoordinator
@@ -48,15 +50,17 @@ async def test_successful_update_runs_in_executor(
     assert update_thread and update_thread[0] != event_loop_thread
 
 
+@pytest.mark.parametrize("error_type", [NeatoException, RequestsConnectionError, HTTPError, Timeout])
 async def test_api_error_becomes_update_failed(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     robot_state: VorwerkRobotState,
+    error_type: type[Exception],
 ) -> None:
-    """Test a pybotvac communication error."""
+    """Expected pybotvac and HTTP communication errors become update failures."""
     coordinator = make_coordinator(hass, config_entry, robot_state)
     failed_future = hass.loop.create_future()
-    failed_future.set_exception(NeatoException("offline"))
+    failed_future.set_exception(error_type("offline"))
 
     with (
         patch.object(
@@ -67,6 +71,26 @@ async def test_api_error_becomes_update_failed(
         pytest.raises(UpdateFailed, match="Error communicating"),
     ):
         await coordinator._async_update_data()
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, TypeError, ValueError])
+async def test_programming_errors_are_not_communication_failures(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    robot_state: VorwerkRobotState,
+    error_type: type[Exception],
+) -> None:
+    """Unexpected errors propagate unchanged for Home Assistant to diagnose."""
+    error = error_type("programming error")
+
+    def update() -> None:
+        raise error
+
+    robot_state.update = update
+    coordinator = make_coordinator(hass, config_entry, robot_state)
+    with pytest.raises(error_type) as raised:
+        await coordinator._async_update_data()
+    assert raised.value is error
 
 
 async def test_timeout_and_delayed_completion(
