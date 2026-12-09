@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from hashlib import sha256
 from time import monotonic
 from typing import Any, TypeVar
 
 from pybotvac.robot import Robot
 
 _T = TypeVar("_T")
-_ACTIVE_FAILURES: set[tuple[str, str, str | None]] = set()
 
 
 def http_status_from_exception(err: BaseException) -> int | None:
@@ -28,14 +28,19 @@ def http_status_from_exception(err: BaseException) -> int | None:
     return None
 
 
+def exception_summary(err: BaseException) -> str:
+    """Describe a failure without including exception or response contents."""
+    status = http_status_from_exception(err)
+    return type(err).__name__ + (f", HTTP status {status}" if status is not None else "")
+
+
 def timed_cloud_call(
     logger: logging.Logger,
     operation: str,
     call: Callable[..., _T],
     *args: Any,
     context: str | None = None,
-    suppress_repeated_warnings: bool = False,
-    warn_on_failure: bool = True,
+    failures: set[str] | None = None,
 ) -> _T:
     """Run a blocking cloud call and log only safe operational metadata."""
     target = f" for {context}" if context else ""
@@ -46,32 +51,29 @@ def timed_cloud_call(
         result = call(*args)
     except Exception as err:
         elapsed = monotonic() - started_at
-        status_code = http_status_from_exception(err)
-        status = f", HTTP status {status_code}" if status_code is not None else ""
-        failure_key = (logger.name, operation, context)
-        repeated = suppress_repeated_warnings and failure_key in _ACTIVE_FAILURES
+        summary = exception_summary(err)
+        repeated = failures is not None and operation in failures
 
-        if warn_on_failure and not repeated:
+        if not repeated:
             logger.warning(
-                "Vorwerk %s%s failed (%s%s)",
+                "Vorwerk %s%s failed (%s)",
                 operation,
                 target,
-                type(err).__name__,
-                status,
+                summary,
             )
         logger.debug(
-            "Vorwerk %s%s failed after %.1f seconds (%s%s)",
+            "Vorwerk %s%s failed after %.1f seconds (%s)",
             operation,
             target,
             elapsed,
-            type(err).__name__,
-            status,
+            summary,
         )
-        if suppress_repeated_warnings:
-            _ACTIVE_FAILURES.add(failure_key)
+        if failures is not None:
+            failures.add(operation)
         raise
 
-    _ACTIVE_FAILURES.discard((logger.name, operation, context))
+    if failures is not None:
+        failures.discard(operation)
     logger.debug(
         "Finished Vorwerk %s%s in %.1f seconds",
         operation,
@@ -81,15 +83,10 @@ def timed_cloud_call(
     return result
 
 
-def masked_robot_serial(robot: Robot) -> str:
-    """Return only a masked suffix of a robot serial."""
-    serial = str(robot.serial)
-    return f"***{serial[-4:]}" if serial else "unknown"
-
-
 def robot_log_id(robot: Robot) -> str:
-    """Return a useful robot identifier without logging the full serial."""
-    return f"{robot.name} ({masked_robot_serial(robot)})"
+    """Return a stable pseudonym without exposing names or serial characters."""
+    digest = sha256(str(robot.serial).encode()).hexdigest()[:12]
+    return f"robot-{digest}"
 
 
 def timed_robot_call(
@@ -98,6 +95,7 @@ def timed_robot_call(
     operation: str,
     call: Callable[..., _T],
     *args: Any,
+    failures: set[str] | None = None,
 ) -> _T:
     """Run a blocking robot call and log its runtime and outcome."""
     return timed_cloud_call(
@@ -106,5 +104,5 @@ def timed_robot_call(
         call,
         *args,
         context=robot_log_id(robot),
-        suppress_repeated_warnings=True,
+        failures=failures,
     )

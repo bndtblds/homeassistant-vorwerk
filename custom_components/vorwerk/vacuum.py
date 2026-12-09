@@ -16,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import VorwerkConfigEntry
 from .const import ROBOT_API_TIMEOUT, VORWERK_DOMAIN
-from .diagnostics import timed_robot_call
+from .diagnostics import exception_summary, robot_log_id, timed_robot_call
 from .entity import VorwerkEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -176,24 +176,26 @@ class VorwerkVacuumEntity(VorwerkEntity, StateVacuumEntity):
                 self.hass.async_add_executor_job(self._load_map_boundaries),
                 timeout=ROBOT_API_TIMEOUT,
             )
-        except TimeoutError as err:
-            _LOGGER.warning("Timed out loading map boundaries for %s", self.robot.name)
-            raise HomeAssistantError(
-                translation_domain=VORWERK_DOMAIN,
-                translation_key="load_map_boundaries_failed",
-                translation_placeholders={"robot": self.robot.name},
-            ) from err
-        except Exception as err:
+        except TimeoutError:
             _LOGGER.warning(
-                "Unable to load map boundaries for %s: %s",
-                self.robot.name,
-                err,
+                "Timed out loading map boundaries for %s", robot_log_id(self.robot)
             )
             raise HomeAssistantError(
                 translation_domain=VORWERK_DOMAIN,
                 translation_key="load_map_boundaries_failed",
                 translation_placeholders={"robot": self.robot.name},
-            ) from err
+            ) from None
+        except Exception as err:  # noqa: BLE001 - Keep backend contents out of HA logs.
+            _LOGGER.warning(
+                "Unable to load map boundaries for %s (%s)",
+                robot_log_id(self.robot),
+                exception_summary(err),
+            )
+            raise HomeAssistantError(
+                translation_domain=VORWERK_DOMAIN,
+                translation_key="load_map_boundaries_failed",
+                translation_placeholders={"robot": self.robot.name},
+            ) from None
 
         self._boundaries_loaded = True
 
@@ -204,6 +206,7 @@ class VorwerkVacuumEntity(VorwerkEntity, StateVacuumEntity):
             self.robot,
             "get_map_boundaries",
             self.robot.get_map_boundaries,
+            failures=self.robot_state.diagnostic_failures,
         ).json()
 
         boundaries = response.get("data", {}).get("boundaries", [])

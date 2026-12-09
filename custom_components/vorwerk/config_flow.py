@@ -1,8 +1,6 @@
 """Config flow for the Vorwerk Kobold integration."""
 from __future__ import annotations
 
-import base64
-import json
 import logging
 from typing import Any
 
@@ -24,7 +22,7 @@ from .const import (
     VORWERK_ROBOT_TRAITS,
     VORWERK_ROBOTS,
 )
-from .diagnostics import http_status_from_exception, timed_cloud_call
+from .diagnostics import timed_cloud_call
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,18 +32,6 @@ STEP_USER_SCHEMA = vol.Schema({vol.Required(CONF_EMAIL): str})
 STEP_CODE_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
 ROBOT_LIST_ENDPOINT = "users/me/robots"
-ROBOT_LIST_FALLBACK_ENDPOINT = "dashboard"
-
-_TOKEN_METADATA_FIELDS = (
-    "access_token",
-    "expires_in",
-    "id_token",
-    "permissions",
-    "refresh_token",
-    "scope",
-    "token_type",
-)
-_JWT_METADATA_CLAIMS = ("iss", "aud", "azp", "iat", "exp", "permissions")
 
 
 class VorwerkTokenExchangeError(Exception):
@@ -147,16 +133,15 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
                 "OTP token validation",
                 self._session.validate_token,
             )
-            self._session.log_token_metadata()
-        except (RequestException, NeatoException, VorwerkTokenResponseError) as err:
-            raise VorwerkTokenExchangeError from err
+        except (RequestException, NeatoException, VorwerkTokenResponseError):
+            raise VorwerkTokenExchangeError from None
 
         try:
             return self._session.fetch_robot_list()
         except VorwerkRobotListResponseError:
             raise
-        except NeatoException as err:
-            raise VorwerkRobotListError from err
+        except (NeatoException, RequestException):
+            raise VorwerkRobotListError from None
 
     def _send_email_otp(self, email: str) -> None:
         """Request an OTP with safe diagnostics."""
@@ -174,7 +159,6 @@ class VorwerkSession(pybotvac.PasswordlessSession):
     def __init__(self) -> None:
         """Initialize the Vorwerk session."""
         super().__init__(client_id=VORWERK_CLIENT_ID, vendor=pybotvac.Vorwerk())
-        self._robot_list_endpoint = ROBOT_LIST_ENDPOINT
 
     def validate_token(self) -> None:
         """Validate the token type required by the Vorwerk robot API."""
@@ -184,122 +168,28 @@ class VorwerkSession(pybotvac.PasswordlessSession):
         if not isinstance(id_token, str) or not id_token:
             raise VorwerkTokenResponseError
 
-    def log_token_metadata(self) -> None:
-        """Log privacy-safe metadata about the token response."""
-        if not isinstance(self._token, dict):
-            return
-
-        metadata: dict[str, Any] = {
-            "fields": [
-                field for field in _TOKEN_METADATA_FIELDS if field in self._token
-            ]
-        }
-        for field in ("token_type", "expires_in", "scope", "permissions"):
-            value = self._token.get(field)
-            if isinstance(value, (str, int, float)) or (
-                isinstance(value, list) and all(isinstance(item, str) for item in value)
-            ):
-                metadata[field] = value
-
-        for token_field in ("id_token", "access_token"):
-            claims = self._jwt_metadata(self._token.get(token_field))
-            if claims:
-                metadata[f"{token_field}_claims"] = claims
-
-        _LOGGER.debug(
-            "Vorwerk token metadata: %s", json.dumps(metadata, sort_keys=True)
-        )
-
-    @staticmethod
-    def _jwt_metadata(token: Any) -> dict[str, Any]:
-        """Return only non-personal diagnostic claims from a JWT."""
-        if not isinstance(token, str):
-            return {}
-        try:
-            payload = token.split(".")[1]
-            payload += "=" * (-len(payload) % 4)
-            claims = json.loads(base64.urlsafe_b64decode(payload))
-        except (IndexError, ValueError, TypeError, json.JSONDecodeError):
-            return {}
-        if not isinstance(claims, dict):
-            return {}
-
-        metadata: dict[str, Any] = {}
-        for claim in _JWT_METADATA_CLAIMS:
-            value = claims.get(claim)
-            if isinstance(value, (str, int, float)) or (
-                isinstance(value, list) and all(isinstance(item, str) for item in value)
-            ):
-                metadata[claim] = value
-        return metadata
-
     def fetch_robot_list(self) -> list[dict[str, Any]]:
-        """Fetch and validate robots, falling back only after an HTTP 401."""
-        endpoint = self._robot_list_endpoint
-        try:
-            response = timed_cloud_call(
-                _LOGGER,
-                "robot list request",
-                self.get,
-                endpoint,
-                warn_on_failure=endpoint != ROBOT_LIST_ENDPOINT,
-            )
-        except NeatoException as err:
-            if (
-                endpoint != ROBOT_LIST_ENDPOINT
-                or http_status_from_exception(err) != 401
-            ):
-                status_code = http_status_from_exception(err)
-                status = (
-                    f", HTTP status {status_code}"
-                    if status_code is not None
-                    else ""
-                )
-                _LOGGER.warning(
-                    "Vorwerk robot list request failed (%s%s)",
-                    type(err).__name__,
-                    status,
-                )
-                raise
-
-            _LOGGER.warning(
-                "Vorwerk robot list endpoint returned HTTP 401; using the "
-                "compatibility endpoint for this session"
-            )
-            endpoint = ROBOT_LIST_FALLBACK_ENDPOINT
-            response = timed_cloud_call(
-                _LOGGER,
-                "robot list fallback request",
-                self.get,
-                endpoint,
-            )
-
-        robots = timed_cloud_call(
+        """Fetch and validate robots from the supported robot-list endpoint."""
+        response = timed_cloud_call(
+            _LOGGER,
+            "robot list request",
+            self.get,
+            ROBOT_LIST_ENDPOINT,
+        )
+        return timed_cloud_call(
             _LOGGER,
             "robot list validation",
             self._validate_robot_list_response,
             response,
-            endpoint,
         )
-        self._robot_list_endpoint = endpoint
-        return robots
 
     @staticmethod
-    def _validate_robot_list_response(
-        response: Any, endpoint: str
-    ) -> list[dict[str, Any]]:
-        """Validate both supported response layouts and map stored robot data."""
+    def _validate_robot_list_response(response: Any) -> list[dict[str, Any]]:
+        """Validate the robot list and map stored robot data."""
         try:
-            payload = response.json()
-        except (TypeError, ValueError) as err:
-            raise VorwerkRobotListResponseError from err
-
-        if endpoint == ROBOT_LIST_ENDPOINT:
-            cloud_robots = payload
-        elif isinstance(payload, dict):
-            cloud_robots = payload.get("robots")
-        else:
-            cloud_robots = None
+            cloud_robots = response.json()
+        except (TypeError, ValueError):
+            raise VorwerkRobotListResponseError from None
 
         if not isinstance(cloud_robots, list):
             raise VorwerkRobotListResponseError
@@ -314,8 +204,8 @@ class VorwerkSession(pybotvac.PasswordlessSession):
                 secret = robot["secret_key"]
                 traits = robot.get("traits", [])
                 robot_endpoint = robot["nucleo_url"]
-            except KeyError as err:
-                raise VorwerkRobotListResponseError from err
+            except KeyError:
+                raise VorwerkRobotListResponseError from None
 
             if not (
                 isinstance(name, str)

@@ -9,8 +9,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from pybotvac.exceptions import NeatoException
+from requests import RequestException
 
 from .const import MIN_TIME_BETWEEN_UPDATES, ROBOT_API_TIMEOUT
+from .diagnostics import exception_summary, robot_log_id
 
 if TYPE_CHECKING:
     from . import VorwerkRobotState
@@ -31,7 +33,7 @@ class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
         super().__init__(
             hass,
             logger=_LOGGER,
-            name=f"vorwerk_{robot_state.robot.serial}",
+            name=f"vorwerk_{robot_log_id(robot_state.robot)}",
             update_interval=MIN_TIME_BETWEEN_UPDATES,
             config_entry=config_entry,
         )
@@ -42,7 +44,7 @@ class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
         """Fetch the latest robot data."""
         if self._update_future is not None and not self._update_future.done():
             raise UpdateFailed(
-                f"Previous update for Vorwerk robot {self.robot_state.robot.name} "
+                f"Previous update for Vorwerk {robot_log_id(self.robot_state.robot)} "
                 "is still running"
             )
 
@@ -58,14 +60,15 @@ class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
             if not done:
                 raise TimeoutError
             await update_future
-        except TimeoutError as err:
+        except TimeoutError:
             raise UpdateFailed(
-                f"Timed out updating Vorwerk robot {self.robot_state.robot.name}"
-            ) from err
-        except NeatoException as err:
+                f"Timed out updating Vorwerk {robot_log_id(self.robot_state.robot)}"
+            ) from None
+        except (NeatoException, RequestException) as err:
             raise UpdateFailed(
-                f"Error communicating with Vorwerk robot {self.robot_state.robot.name}: {err}"
-            ) from err
+                f"Error communicating with Vorwerk {robot_log_id(self.robot_state.robot)} "
+                f"({exception_summary(err)})"
+            ) from None
         return self.robot_state
 
     def _async_clear_update_future(self, future: asyncio.Future[None]) -> None:

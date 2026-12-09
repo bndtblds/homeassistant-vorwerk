@@ -1,10 +1,8 @@
 """Tests for the Vorwerk config flow."""
 from __future__ import annotations
 
-import base64
-import json
 import logging
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -19,7 +17,7 @@ from requests import HTTPError
 
 from custom_components.vorwerk.config_flow import (
     ROBOT_LIST_ENDPOINT,
-    ROBOT_LIST_FALLBACK_ENDPOINT,
+    VorwerkConfigFlow,
     VorwerkRobotListError,
     VorwerkRobotListResponseError,
     VorwerkSession,
@@ -182,7 +180,6 @@ def test_fetch_robots_maps_cloud_response() -> None:
         "owner@example.com", "123456"
     )
     flow._session.validate_token.assert_called_once_with()
-    flow._session.log_token_metadata.assert_called_once_with()
     flow._session.fetch_robot_list.assert_called_once_with()
 
 
@@ -197,21 +194,18 @@ def _robot_payload() -> dict[str, object]:
     }
 
 
-@pytest.mark.parametrize("endpoint", [ROBOT_LIST_ENDPOINT, ROBOT_LIST_FALLBACK_ENDPOINT])
 @pytest.mark.parametrize("traits", [None, [], ["maps", "schedule"]])
-def test_robot_traits_missing_or_valid(endpoint: str, traits: list | None) -> None:
-    """Default omitted traits and preserve valid lists in both response layouts."""
+def test_robot_traits_missing_or_valid(traits: list | None) -> None:
+    """Default omitted traits and preserve valid lists."""
     robot = _robot_payload()
     if traits is None:
         del robot["traits"]
     else:
         robot["traits"] = traits
     response = MagicMock()
-    response.json.return_value = (
-        [robot] if endpoint == ROBOT_LIST_ENDPOINT else {"robots": [robot]}
-    )
+    response.json.return_value = [robot]
 
-    robots = VorwerkSession._validate_robot_list_response(response, endpoint)
+    robots = VorwerkSession._validate_robot_list_response(response)
 
     assert robots == [
         {
@@ -226,20 +220,17 @@ def test_robot_traits_missing_or_valid(endpoint: str, traits: list | None) -> No
         assert robots[0]["traits"] is traits
 
 
-@pytest.mark.parametrize("endpoint", [ROBOT_LIST_ENDPOINT, ROBOT_LIST_FALLBACK_ENDPOINT])
 @pytest.mark.parametrize("traits", [None, "maps", {}, 0, False])
 def test_explicit_invalid_robot_traits_are_rejected(
-    endpoint: str, traits: object
+    traits: object
 ) -> None:
     """An explicitly invalid traits value must not default to an empty list."""
     robot = {**_robot_payload(), "traits": traits}
     response = MagicMock()
-    response.json.return_value = (
-        [robot] if endpoint == ROBOT_LIST_ENDPOINT else {"robots": [robot]}
-    )
+    response.json.return_value = [robot]
 
     with pytest.raises(VorwerkRobotListResponseError):
-        VorwerkSession._validate_robot_list_response(response, endpoint)
+        VorwerkSession._validate_robot_list_response(response)
 
 
 @pytest.mark.parametrize("field", ["name", "serial", "secret_key", "nucleo_url"])
@@ -258,7 +249,7 @@ def test_missing_traits_do_not_relax_other_robot_validation(
     response.json.return_value = [robot]
 
     with pytest.raises(VorwerkRobotListResponseError):
-        VorwerkSession._validate_robot_list_response(response, ROBOT_LIST_ENDPOINT)
+        VorwerkSession._validate_robot_list_response(response)
 
 
 async def test_setup_multiple_robots_without_traits(hass: HomeAssistant) -> None:
@@ -331,14 +322,6 @@ def _http_neato_error(status_code: int) -> NeatoException:
     return error
 
 
-def _jwt(payload: dict[str, object]) -> str:
-    """Return an unsigned JWT-shaped value for metadata tests."""
-    encoded = (
-        base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
-    )
-    return f"header.{encoded}.signature"
-
-
 @pytest.mark.parametrize("token", [None, {}, {"id_token": None}, {"id_token": ""}])
 def test_token_response_is_validated(token: object) -> None:
     """Test that only a non-empty ID token can be used for robot requests."""
@@ -380,10 +363,10 @@ def test_session_keeps_id_token_auth0_bearer_header() -> None:
     response = MagicMock()
 
     with patch("pybotvac.session.requests.get", return_value=response) as get:
-        session.get("dashboard")
+        session.get(ROBOT_LIST_ENDPOINT)
 
     get.assert_called_once_with(
-        "https://beehive.ksecosys.com/dashboard",
+        "https://beehive.ksecosys.com/users/me/robots",
         headers={
             "Accept": "application/vnd.neato.beehive.v1+json",
             "Authorization": "Auth0Bearer id-token",
@@ -392,92 +375,18 @@ def test_session_keeps_id_token_auth0_bearer_header() -> None:
     )
 
 
-def test_token_metadata_is_privacy_safe(caplog: pytest.LogCaptureFixture) -> None:
-    """Test that token diagnostics contain only explicitly allowed metadata."""
-    session = VorwerkSession()
-    session._token = {
-        "id_token": _jwt(
-            {
-                "iss": "https://issuer.example/",
-                "aud": ["robot-api"],
-                "azp": "client-id",
-                "iat": 100,
-                "exp": 200,
-                "permissions": ["read:robots"],
-                "sub": "private-user-id",
-                "email": "owner@example.com",
-            }
-        ),
-        "access_token": "private-access-token",
-        "refresh_token": "private-refresh-token",
-        "token_type": "Bearer",
-        "expires_in": 86400,
-        "scope": "openid read:current_user",
-        "unexpected": "private-value",
-    }
-
-    with caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk.config_flow"):
-        session.log_token_metadata()
-
-    assert '"token_type": "Bearer"' in caplog.text
-    assert '"expires_in": 86400' in caplog.text
-    assert '"scope": "openid read:current_user"' in caplog.text
-    assert '"iss": "https://issuer.example/"' in caplog.text
-    assert '"permissions": ["read:robots"]' in caplog.text
-    assert "private-user-id" not in caplog.text
-    assert "owner@example.com" not in caplog.text
-    assert "private-access-token" not in caplog.text
-    assert "private-refresh-token" not in caplog.text
-    assert "private-value" not in caplog.text
-
-
-def test_robot_list_falls_back_on_401_and_caches_endpoint(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize("status_code", [401, 403, 503])
+def test_robot_list_errors_do_not_request_another_endpoint(
+    caplog: pytest.LogCaptureFixture, status_code: int,
 ) -> None:
-    """Test the compatibility endpoint and its session-level caching."""
-    session = VorwerkSession()
-    fallback_response = MagicMock()
-    fallback_response.json.return_value = {"robots": [_robot_payload()]}
-    cached_response = MagicMock()
-    cached_response.json.return_value = {"robots": [_robot_payload()]}
-
-    with (
-        patch.object(
-            session,
-            "get",
-            side_effect=[
-                _http_neato_error(401),
-                fallback_response,
-                cached_response,
-            ],
-        ) as get,
-        caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk.config_flow"),
-    ):
-        first = session.fetch_robot_list()
-        second = session.fetch_robot_list()
-
-    assert first == second
-    assert session._robot_list_endpoint == ROBOT_LIST_FALLBACK_ENDPOINT
-    assert get.call_args_list == [
-        call("users/me/robots"),
-        call("dashboard"),
-        call("dashboard"),
-    ]
-    assert "using the compatibility endpoint for this session" in caplog.text
-    assert "private response" not in caplog.text
-
-
-def test_robot_list_does_not_fall_back_on_other_errors(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test that only an HTTP 401 selects the compatibility endpoint."""
+    """Even an HTTP 401 must fail without trying another endpoint."""
     session = VorwerkSession()
 
     with (
         caplog.at_level(
             logging.DEBUG, logger="custom_components.vorwerk.config_flow"
         ),
-        patch.object(session, "get", side_effect=_http_neato_error(503)) as get,
+        patch.object(session, "get", side_effect=_http_neato_error(status_code)) as get,
         pytest.raises(NeatoException),
     ):
         session.fetch_robot_list()
@@ -485,7 +394,7 @@ def test_robot_list_does_not_fall_back_on_other_errors(
     get.assert_called_once_with("users/me/robots")
     warning = next(record for record in caplog.records if record.levelno == logging.WARNING)
     assert warning.message == (
-        "Vorwerk robot list request failed (NeatoException, HTTP status 503)"
+        f"Vorwerk robot list request failed (NeatoException, HTTP status {status_code})"
     )
     assert "private response" not in caplog.text
 
@@ -494,15 +403,15 @@ def test_robot_list_does_not_fall_back_on_other_errors(
     "payload",
     [
         {},
-        {"robots": {}},
-        {"robots": ["not-a-robot"]},
-        {"robots": [{"name": "Missing fields"}]},
+        {"robots": [_robot_payload()]},
+        ["not-a-robot"],
+        [{"name": "Missing fields"}],
+        None,
     ],
 )
-def test_dashboard_response_is_validated(payload: object) -> None:
-    """Test strict validation of the dashboard response shape."""
+def test_robot_list_response_is_validated(payload: object) -> None:
+    """Reject invalid list shapes, including the removed dashboard layout."""
     session = VorwerkSession()
-    session._robot_list_endpoint = ROBOT_LIST_FALLBACK_ENDPOINT
     response = MagicMock()
     response.json.return_value = payload
 
@@ -533,3 +442,92 @@ def test_token_and_robot_list_failures_are_logged_separately(
     assert "owner@example.com" not in caplog.text
     assert "123456" not in caplog.text
     assert "private response" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("phase", "expected_error"),
+    [
+        ("otp", "cannot_connect"),
+        ("token", "invalid_auth"),
+        ("missing_token", "invalid_auth"),
+        ("list", "robot_list_unavailable"),
+        ("invalid_list", "invalid_robot_list"),
+        ("invalid_json", "invalid_robot_list"),
+    ],
+)
+async def test_login_failures_are_safe_and_recoverable(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture,
+    phase: str, expected_error: str,
+) -> None:
+    """Exercise real flow error mapping without logging credentials or responses."""
+    private = "owner-private@example.invalid secret-private token-private otp-private"
+    response = MagicMock()
+    response.json.return_value = ["private-invalid-robot"] if phase == "invalid_list" else []
+    if phase == "invalid_json":
+        response.json.side_effect = ValueError(private)
+
+    def exchange(session: VorwerkSession, email: str, code: str) -> None:
+        if phase == "token":
+            raise HTTPError(private, response=MagicMock(status_code=403))
+        session._token = {} if phase == "missing_token" else {"id_token": private}
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk"),
+        patch.object(
+            VorwerkSession, "send_email_otp",
+            side_effect=HTTPError(private) if phase == "otp" else None,
+        ) as send_otp,
+        patch.object(VorwerkSession, "fetch_token_passwordless", exchange),
+        patch.object(
+            VorwerkSession, "get", return_value=response,
+            side_effect=_http_neato_error(401) if phase == "list" else None,
+        ) as get,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            VORWERK_DOMAIN, context={"source": SOURCE_USER},
+            data={CONF_EMAIL: "owner-private@example.invalid"},
+        )
+        if phase != "otp":
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_CODE: "otp-private"}
+            )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "code"
+    assert result["errors"] == {"base": expected_error}
+    send_otp.assert_called_once()
+    if phase in ("list", "invalid_list", "invalid_json"):
+        get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
+    else:
+        get.assert_not_called()
+    for value in private.split() + ["private-invalid-robot", "private response"]:
+        assert value not in caplog.text
+
+
+def test_successful_login_logs_operations_without_token_metadata(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Keep useful timing logs without parsing or logging any token contents."""
+    flow = VorwerkConfigFlow()
+    response = MagicMock()
+    response.json.return_value = [_robot_payload()]
+    flow._session._token = {
+        "id_token": "private-id-token",
+        "access_token": "private-access-token",
+        "scope": "private-scope",
+        "expires_in": 987654,
+    }
+    with (
+        caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk"),
+        patch.object(flow._session, "fetch_token_passwordless"),
+        patch.object(flow._session, "get", return_value=response) as get,
+    ):
+        assert flow._fetch_robots("private-email", "private-otp")[0]["traits"] == ["maps"]
+    get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
+    assert "Finished Vorwerk OTP token exchange" in caplog.text
+    assert "Finished Vorwerk robot list validation" in caplog.text
+    for private in (
+        "private-id-token", "private-access-token", "private-scope", "987654",
+        "private-email", "private-otp", "VR300-1234", "secret", "Upstairs",
+    ):
+        assert private not in caplog.text

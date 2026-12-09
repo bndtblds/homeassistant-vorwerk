@@ -11,6 +11,7 @@ from custom_components.vorwerk import (
     PLATFORMS,
     VorwerkRobotRuntime,
     VorwerkRuntimeData,
+    async_unload_entry,
 )
 
 
@@ -60,6 +61,14 @@ async def test_config_entry_lifecycle(
     assert runtime.state.robot_info == {"model": "VR300", "firmware": "4.6.3"}
     assert config_entry.state is ConfigEntryState.LOADED
 
+    runtime.state.diagnostic_failures.add("get_robot_state")
+    previous_failures = runtime.state.diagnostic_failures
+    with patch.object(
+        hass.config_entries, "async_unload_platforms", return_value=False
+    ):
+        assert not await async_unload_entry(hass, config_entry)
+    assert runtime.state.diagnostic_failures is previous_failures
+
     with patch.object(
         hass.config_entries,
         "async_unload_platforms",
@@ -68,6 +77,20 @@ async def test_config_entry_lifecycle(
         assert await hass.config_entries.async_unload(config_entry.entry_id)
     unload_platforms.assert_awaited_once_with(config_entry, PLATFORMS)
     assert config_entry.state is ConfigEntryState.NOT_LOADED
+    assert runtime.state.diagnostic_failures is None
+    # A worker finishing after unload can only modify its detached set.
+    previous_failures.add("get_general_info")
+    assert runtime.state.diagnostic_failures is None
+
+    with (
+        patch("custom_components.vorwerk.Robot", return_value=robot),
+        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.runtime_data.robots[0].state.diagnostic_failures == set()
+    assert config_entry.runtime_data.robots[0].state is not runtime.state
+    with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
 
 
 def test_device_info(robot: MagicMock) -> None:

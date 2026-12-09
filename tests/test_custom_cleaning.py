@@ -153,6 +153,7 @@ async def test_boundary_timeout(
         await entity._async_ensure_boundaries_loaded()
 
     assert error.value.translation_key == "load_map_boundaries_failed"
+    assert error.value.translation_placeholders["robot"] == entity.robot.name
 
 
 async def test_custom_cleaning_command_error(coordinator: MagicMock) -> None:

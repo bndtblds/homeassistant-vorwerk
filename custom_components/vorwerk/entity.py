@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ROBOT_API_TIMEOUT, VORWERK_DOMAIN
 from .coordinator import VorwerkDataUpdateCoordinator
-from .diagnostics import robot_log_id
+from .diagnostics import exception_summary, robot_log_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ class VorwerkEntity(CoordinatorEntity[VorwerkDataUpdateCoordinator]):
                 self.hass.async_add_executor_job(command, *args),
                 timeout=ROBOT_API_TIMEOUT,
             )
-        except TimeoutError as err:
+        except TimeoutError:
             _LOGGER.error("Vorwerk command %s timed out for %s", operation, robot_id)
             _LOGGER.debug(
                 "Vorwerk command %s timed out for %s after %.1f seconds",
@@ -64,26 +64,26 @@ class VorwerkEntity(CoordinatorEntity[VorwerkDataUpdateCoordinator]):
                 translation_domain=VORWERK_DOMAIN,
                 translation_key="command_failed",
                 translation_placeholders={"robot": self.robot.name},
-            ) from err
-        except Exception as err:
+            ) from None
+        except Exception as err:  # noqa: BLE001 - Keep backend contents out of HA logs.
             _LOGGER.error(
                 "Vorwerk command %s failed for %s (%s)",
                 operation,
                 robot_id,
-                type(err).__name__,
+                exception_summary(err),
             )
             _LOGGER.debug(
                 "Vorwerk command %s failed for %s after %.1f seconds (%s)",
                 operation,
                 robot_id,
                 monotonic() - started_at,
-                type(err).__name__,
+                exception_summary(err),
             )
             raise HomeAssistantError(
                 translation_domain=VORWERK_DOMAIN,
                 translation_key="command_failed",
                 translation_placeholders={"robot": self.robot.name},
-            ) from err
+            ) from None
         _LOGGER.debug(
             "Finished Vorwerk command %s for %s in %.1f seconds",
             operation,
