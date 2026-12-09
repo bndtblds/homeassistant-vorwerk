@@ -7,6 +7,8 @@ This project follows a simplified version of the guidelines from
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-09
+
 ### Fixed
 - Fixed authentication and setup failures affecting VR200 and VR300 robots.
 - Improved handling of robot connection failures.
