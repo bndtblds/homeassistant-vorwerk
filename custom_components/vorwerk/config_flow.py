@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import json
 import logging
-import time
 from typing import Any
 
 import pybotvac
@@ -36,7 +35,6 @@ STEP_CODE_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
 ROBOT_LIST_ENDPOINT = "users/me/robots"
 ROBOT_LIST_FALLBACK_ENDPOINT = "dashboard"
-TOKEN_DIAGNOSTIC_DELAY = 5
 
 _TOKEN_METADATA_FIELDS = (
     "access_token",
@@ -152,13 +150,6 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
             self._session.log_token_metadata()
         except (RequestException, NeatoException, VorwerkTokenResponseError) as err:
             raise VorwerkTokenExchangeError from err
-
-        _LOGGER.debug(
-            "Starting Vorwerk token propagation diagnostic delay (%d seconds)",
-            TOKEN_DIAGNOSTIC_DELAY,
-        )
-        time.sleep(TOKEN_DIAGNOSTIC_DELAY)
-        _LOGGER.debug("Finished Vorwerk token propagation diagnostic delay")
 
         try:
             return self._session.fetch_robot_list()
