@@ -1,6 +1,8 @@
 """Tests for the Vorwerk config flow."""
 from __future__ import annotations
 
+import base64
+import json
 import logging
 from unittest.mock import MagicMock, call, patch
 
@@ -15,6 +17,7 @@ from requests import HTTPError
 
 from custom_components.vorwerk.config_flow import (
     ROBOT_LIST_FALLBACK_ENDPOINT,
+    TOKEN_DIAGNOSTIC_DELAY,
     VorwerkRobotListError,
     VorwerkRobotListResponseError,
     VorwerkSession,
@@ -160,19 +163,22 @@ def test_fetch_robots_maps_cloud_response() -> None:
             "endpoint": "https://example.invalid",
         }
     ]
-    assert flow._fetch_robots("owner@example.com", "123456") == [
-        {
-            "name": "Upstairs",
-            "serial": "VR300-1234",
-            "secret": "secret",
-            "traits": ["maps"],
-            "endpoint": "https://example.invalid",
-        }
-    ]
+    with patch("custom_components.vorwerk.config_flow.time.sleep") as sleep:
+        assert flow._fetch_robots("owner@example.com", "123456") == [
+            {
+                "name": "Upstairs",
+                "serial": "VR300-1234",
+                "secret": "secret",
+                "traits": ["maps"],
+                "endpoint": "https://example.invalid",
+            }
+        ]
     flow._session.fetch_token_passwordless.assert_called_once_with(
         "owner@example.com", "123456"
     )
     flow._session.validate_token.assert_called_once_with()
+    flow._session.log_token_metadata.assert_called_once_with()
+    sleep.assert_called_once_with(TOKEN_DIAGNOSTIC_DELAY)
     flow._session.fetch_robot_list.assert_called_once_with()
 
 
@@ -195,6 +201,14 @@ def _http_neato_error(status_code: int) -> NeatoException:
     return error
 
 
+def _jwt(payload: dict[str, object]) -> str:
+    """Return an unsigned JWT-shaped value for metadata tests."""
+    encoded = (
+        base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    )
+    return f"header.{encoded}.signature"
+
+
 @pytest.mark.parametrize("token", [None, {}, {"id_token": None}, {"id_token": ""}])
 def test_token_response_is_validated(token: object) -> None:
     """Test that only a non-empty ID token can be used for robot requests."""
@@ -211,6 +225,79 @@ def test_valid_id_token_is_accepted() -> None:
     session._token = {"id_token": "not-a-real-token", "access_token": "unused"}
 
     session.validate_token()
+
+
+def test_token_metadata_is_privacy_safe(caplog: pytest.LogCaptureFixture) -> None:
+    """Test that token diagnostics contain only explicitly allowed metadata."""
+    session = VorwerkSession()
+    session._token = {
+        "id_token": _jwt(
+            {
+                "iss": "https://issuer.example/",
+                "aud": ["robot-api"],
+                "azp": "client-id",
+                "iat": 100,
+                "exp": 200,
+                "permissions": ["read:robots"],
+                "sub": "private-user-id",
+                "email": "owner@example.com",
+            }
+        ),
+        "access_token": "private-access-token",
+        "refresh_token": "private-refresh-token",
+        "token_type": "Bearer",
+        "expires_in": 86400,
+        "scope": "openid read:current_user",
+        "unexpected": "private-value",
+    }
+
+    with caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk.config_flow"):
+        session.log_token_metadata()
+
+    assert '"token_type": "Bearer"' in caplog.text
+    assert '"expires_in": 86400' in caplog.text
+    assert '"scope": "openid read:current_user"' in caplog.text
+    assert '"iss": "https://issuer.example/"' in caplog.text
+    assert '"permissions": ["read:robots"]' in caplog.text
+    assert "private-user-id" not in caplog.text
+    assert "owner@example.com" not in caplog.text
+    assert "private-access-token" not in caplog.text
+    assert "private-refresh-token" not in caplog.text
+    assert "private-value" not in caplog.text
+
+
+def test_token_diagnostic_delay_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the temporary delay before the first robot-list request."""
+    from custom_components.vorwerk.config_flow import VorwerkConfigFlow
+
+    events: list[str] = []
+    flow = VorwerkConfigFlow()
+    flow._session = MagicMock()
+    flow._session.validate_token.side_effect = lambda: events.append("validate")
+    flow._session.log_token_metadata.side_effect = lambda: events.append("metadata")
+    flow._session.fetch_robot_list.side_effect = lambda: events.append("robots") or []
+
+    with (
+        patch(
+            "custom_components.vorwerk.config_flow.time.sleep",
+            side_effect=lambda seconds: events.append(f"sleep:{seconds}"),
+        ),
+        caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk.config_flow"),
+    ):
+        flow._fetch_robots("owner@example.com", "123456")
+
+    assert events == [
+        "validate",
+        "metadata",
+        f"sleep:{TOKEN_DIAGNOSTIC_DELAY}",
+        "robots",
+    ]
+    assert (
+        "Starting Vorwerk token propagation diagnostic delay (5 seconds)" in caplog.text
+    )
+    assert "Finished Vorwerk token propagation diagnostic delay" in caplog.text
 
 
 def test_robot_list_falls_back_on_401_and_caches_endpoint(
@@ -306,6 +393,7 @@ def test_token_and_robot_list_failures_are_logged_separately(
     flow._session.fetch_robot_list.side_effect = _http_neato_error(503)
 
     with (
+        patch("custom_components.vorwerk.config_flow.time.sleep"),
         caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk.config_flow"),
         pytest.raises(VorwerkRobotListError),
     ):

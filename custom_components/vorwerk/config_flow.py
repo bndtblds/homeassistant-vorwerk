@@ -1,7 +1,10 @@
 """Config flow for the Vorwerk Kobold integration."""
 from __future__ import annotations
 
+import base64
+import json
 import logging
+import time
 from typing import Any
 
 import pybotvac
@@ -33,6 +36,18 @@ STEP_CODE_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
 ROBOT_LIST_ENDPOINT = "users/me/robots"
 ROBOT_LIST_FALLBACK_ENDPOINT = "dashboard"
+TOKEN_DIAGNOSTIC_DELAY = 5
+
+_TOKEN_METADATA_FIELDS = (
+    "access_token",
+    "expires_in",
+    "id_token",
+    "permissions",
+    "refresh_token",
+    "scope",
+    "token_type",
+)
+_JWT_METADATA_CLAIMS = ("iss", "aud", "azp", "iat", "exp", "permissions")
 
 
 class VorwerkTokenExchangeError(Exception):
@@ -134,8 +149,16 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
                 "OTP token validation",
                 self._session.validate_token,
             )
+            self._session.log_token_metadata()
         except (RequestException, NeatoException, VorwerkTokenResponseError) as err:
             raise VorwerkTokenExchangeError from err
+
+        _LOGGER.debug(
+            "Starting Vorwerk token propagation diagnostic delay (%d seconds)",
+            TOKEN_DIAGNOSTIC_DELAY,
+        )
+        time.sleep(TOKEN_DIAGNOSTIC_DELAY)
+        _LOGGER.debug("Finished Vorwerk token propagation diagnostic delay")
 
         try:
             return self._session.fetch_robot_list()
@@ -169,6 +192,55 @@ class VorwerkSession(pybotvac.PasswordlessSession):
         id_token = self._token.get("id_token")
         if not isinstance(id_token, str) or not id_token:
             raise VorwerkTokenResponseError
+
+    def log_token_metadata(self) -> None:
+        """Log privacy-safe metadata about the token response."""
+        if not isinstance(self._token, dict):
+            return
+
+        metadata: dict[str, Any] = {
+            "fields": [
+                field for field in _TOKEN_METADATA_FIELDS if field in self._token
+            ]
+        }
+        for field in ("token_type", "expires_in", "scope", "permissions"):
+            value = self._token.get(field)
+            if isinstance(value, (str, int, float)) or (
+                isinstance(value, list) and all(isinstance(item, str) for item in value)
+            ):
+                metadata[field] = value
+
+        for token_field in ("id_token", "access_token"):
+            claims = self._jwt_metadata(self._token.get(token_field))
+            if claims:
+                metadata[f"{token_field}_claims"] = claims
+
+        _LOGGER.debug(
+            "Vorwerk token metadata: %s", json.dumps(metadata, sort_keys=True)
+        )
+
+    @staticmethod
+    def _jwt_metadata(token: Any) -> dict[str, Any]:
+        """Return only non-personal diagnostic claims from a JWT."""
+        if not isinstance(token, str):
+            return {}
+        try:
+            payload = token.split(".")[1]
+            payload += "=" * (-len(payload) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(payload))
+        except (IndexError, ValueError, TypeError, json.JSONDecodeError):
+            return {}
+        if not isinstance(claims, dict):
+            return {}
+
+        metadata: dict[str, Any] = {}
+        for claim in _JWT_METADATA_CLAIMS:
+            value = claims.get(claim)
+            if isinstance(value, (str, int, float)) or (
+                isinstance(value, list) and all(isinstance(item, str) for item in value)
+            ):
+                metadata[claim] = value
+        return metadata
 
     def fetch_robot_list(self) -> list[dict[str, Any]]:
         """Fetch and validate robots, falling back only after an HTTP 401."""
