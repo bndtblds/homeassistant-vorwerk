@@ -18,6 +18,8 @@ This project follows a simplified version of the guidelines from
   succeeds again, while detailed flow and timing data remains on debug level.
 
 ### Fixed
+- Provisionally updated the MyKobold Auth0 client ID used for new OTP logins;
+  practical confirmation with this integration is still pending.
 - Added a validated, session-cached `/dashboard` compatibility fallback when the
   primary Vorwerk robot-list endpoint specifically returns HTTP 401.
 

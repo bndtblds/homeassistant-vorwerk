@@ -23,7 +23,11 @@ from custom_components.vorwerk.config_flow import (
     VorwerkTokenExchangeError,
     VorwerkTokenResponseError,
 )
-from custom_components.vorwerk.const import VORWERK_DOMAIN, VORWERK_ROBOTS
+from custom_components.vorwerk.const import (
+    VORWERK_CLIENT_ID,
+    VORWERK_DOMAIN,
+    VORWERK_ROBOTS,
+)
 
 
 async def test_user_step(hass: HomeAssistant) -> None:
@@ -222,6 +226,41 @@ def test_valid_id_token_is_accepted() -> None:
     session._token = {"id_token": "not-a-real-token", "access_token": "unused"}
 
     session.validate_token()
+
+
+def test_session_uses_current_mykobold_client() -> None:
+    """Test the MyKobold client while preserving pybotvac authentication settings."""
+    session = VorwerkSession()
+
+    assert VORWERK_CLIENT_ID == "FPSBig7ePFvAE6q99cEDROM8gYUTygkD"
+    assert session._client_id == VORWERK_CLIENT_ID
+    assert session.vendor.scope == [
+        "openid",
+        "email",
+        "profile",
+        "read:current_user",
+        "offline_access",
+    ]
+    assert session.vendor.audience == "https://mykobold.eu.auth0.com/userinfo"
+
+
+def test_session_keeps_id_token_auth0_bearer_header() -> None:
+    """Test that Beehive requests keep pybotvac's existing authentication."""
+    session = VorwerkSession()
+    session._token = {"id_token": "id-token", "access_token": "access-token"}
+    response = MagicMock()
+
+    with patch("pybotvac.session.requests.get", return_value=response) as get:
+        session.get("dashboard")
+
+    get.assert_called_once_with(
+        "https://beehive.ksecosys.com/dashboard",
+        headers={
+            "Accept": "application/vnd.neato.beehive.v1+json",
+            "Authorization": "Auth0Bearer id-token",
+        },
+        timeout=10,
+    )
 
 
 def test_token_metadata_is_privacy_safe(caplog: pytest.LogCaptureFixture) -> None:

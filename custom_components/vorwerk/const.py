@@ -14,7 +14,7 @@ VORWERK_ROBOT_ENDPOINT = "endpoint"
 
 VORWERK_PLATFORMS = ["vacuum", "switch", "sensor"]
 
-VORWERK_CLIENT_ID = "KY4YbVAvtgB7lp8vIbWQ7zLk3hssZlhR"
+VORWERK_CLIENT_ID = "FPSBig7ePFvAE6q99cEDROM8gYUTygkD"
 DEFAULT_ENDPOINT = "https://nucleo.ksecosys.com:4443"
 
 SERVICE_CUSTOM_CLEANING = "custom_cleaning"
