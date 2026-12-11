@@ -12,6 +12,23 @@ This project follows a simplified version of the guidelines from
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.
 
+## [2026.12.1] - 2026-12-09
+
+### Fixed
+- Fixed authentication and setup failures affecting VR200 and VR300 robots.
+- Improved handling of robot connection failures.
+
+### Changed
+- Improved error messages and debug logging.
+- Reduced repeated warnings when a robot is unreachable.
+
+### Thanks
+Special thanks to @beckerpa for his extensive testing,
+identifying the missing robot data, and helping resolve
+the setup issue.
+
+Thanks to @noehr2 for confirming the fix on a VR300.
+
 ## [2026.10.1] - 2026-10-13
 
 ### Fixed

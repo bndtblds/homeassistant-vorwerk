@@ -70,9 +70,11 @@ async def test_robot_command_timeout(
     with (
         patch.object(hass, "async_add_executor_job", return_value=pending),
         patch("custom_components.vorwerk.entity.ROBOT_API_TIMEOUT", 0.01),
-        pytest.raises(HomeAssistantError),
+        pytest.raises(HomeAssistantError) as error,
     ):
         await entity._async_call_robot_command(MagicMock())
+
+    assert error.value.translation_placeholders["robot"] == entity.robot.name
 
 
 async def test_robot_command_api_error(
