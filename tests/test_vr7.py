@@ -138,6 +138,40 @@ def test_orbital_failure_does_not_replace_beehive_devices() -> None:
         assert flow._fetch_robots("owner@example.com", "123456") == (legacy, [])
 
 
+def test_beehive_failure_and_empty_orbital_list_stop_setup() -> None:
+    """Do not create an empty entry after a Beehive failure."""
+    flow = VorwerkConfigFlow()
+    flow._session = MagicMock()
+    flow._session.fetch_robot_list.side_effect = HTTPError(
+        response=MagicMock(status_code=503)
+    )
+
+    with (
+        patch(
+            "custom_components.vorwerk.config_flow.VorwerkVr7DiscoveryClient.fetch_robot_list",
+            return_value=[],
+        ),
+        pytest.raises(VorwerkRobotListError),
+    ):
+        flow._fetch_robots("owner@example.com", "123456")
+
+
+def test_orbital_failure_and_empty_beehive_list_stop_setup() -> None:
+    """Do not create an empty entry after an Orbital failure."""
+    flow = VorwerkConfigFlow()
+    flow._session = MagicMock()
+    flow._session.fetch_robot_list.return_value = []
+
+    with (
+        patch(
+            "custom_components.vorwerk.config_flow.VorwerkVr7DiscoveryClient.fetch_robot_list",
+            side_effect=HTTPError(response=MagicMock(status_code=503)),
+        ),
+        pytest.raises(VorwerkRobotListError),
+    ):
+        flow._fetch_robots("owner@example.com", "123456")
+
+
 def test_both_api_failures_stop_setup() -> None:
     """Fail setup only when neither device API can be queried."""
     flow = VorwerkConfigFlow()

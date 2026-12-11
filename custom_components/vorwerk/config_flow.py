@@ -165,10 +165,17 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
         except (RequestException, VorwerkVr7RobotListResponseError) as err:
             orbital_error = err
 
-        if beehive_error is not None and orbital_error is not None:
-            if isinstance(
-                beehive_error, VorwerkRobotListResponseError
-            ) or isinstance(orbital_error, VorwerkVr7RobotListResponseError):
+        discovery_errors = tuple(
+            error for error in (beehive_error, orbital_error) if error is not None
+        )
+        if discovery_errors and not (beehive_robots or vr7_robots):
+            if any(
+                isinstance(
+                    error,
+                    (VorwerkRobotListResponseError, VorwerkVr7RobotListResponseError),
+                )
+                for error in discovery_errors
+            ):
                 raise VorwerkRobotListResponseError from None
             raise VorwerkRobotListError from None
 
