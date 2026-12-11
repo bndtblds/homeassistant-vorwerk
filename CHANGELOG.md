@@ -7,10 +7,18 @@ This project follows a simplified version of the guidelines from
 
 ## [Unreleased]
 
+### Added
+- Added experimental VR7 device discovery through Vorwerk's Orbital API using
+  the existing MyKobold login. VR7 entities and control are not included yet.
+
 ### Fixed
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.
+
+### Thanks
+Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
+integration, for sharing the VR7 API work and offering to collaborate.
 
 ## [2026.12.1] - 2026-12-09
 

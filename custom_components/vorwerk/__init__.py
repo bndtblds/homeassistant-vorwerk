@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import service
 from homeassistant.helpers.entity import DeviceInfo
@@ -47,6 +48,12 @@ from .const import (
     VORWERK_ROBOT_SERIAL,
     VORWERK_ROBOT_TRAITS,
     VORWERK_ROBOTS,
+    VORWERK_VR7_ROBOT_FIRMWARE,
+    VORWERK_VR7_ROBOT_ID,
+    VORWERK_VR7_ROBOT_MODEL,
+    VORWERK_VR7_ROBOT_NAME,
+    VORWERK_VR7_ROBOT_VENDOR,
+    VORWERK_VR7_ROBOTS,
 )
 from .coordinator import VorwerkDataUpdateCoordinator
 from .diagnostics import exception_summary, robot_log_id, timed_robot_call
@@ -104,6 +111,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> bool:
     """Set up Vorwerk from a config entry."""
     robots = await _async_create_robots(hass, entry.data[VORWERK_ROBOTS])
+    _register_vr7_devices(hass, entry)
     await _async_migrate_schedule_switch_entities(hass, entry, robots)
     await _async_reset_entity_display_names(hass, entry, robots)
     runtime_robots: list[VorwerkRobotRuntime] = []
@@ -131,6 +139,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> b
     entry.runtime_data = VorwerkRuntimeData(robots=runtime_robots)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _register_vr7_devices(hass: HomeAssistant, entry: VorwerkConfigEntry) -> None:
+    """Register discovered VR7 devices without adding control entities yet."""
+    device_registry = dr.async_get(hass)
+    for robot in entry.data.get(VORWERK_VR7_ROBOTS, []):
+        robot_id = robot[VORWERK_VR7_ROBOT_ID]
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(VORWERK_DOMAIN, f"vr7_{robot_id}")},
+            manufacturer=robot[VORWERK_VR7_ROBOT_VENDOR] or "Vorwerk",
+            model=robot[VORWERK_VR7_ROBOT_MODEL] or "VR7",
+            name=robot[VORWERK_VR7_ROBOT_NAME],
+            sw_version=robot[VORWERK_VR7_ROBOT_FIRMWARE] or None,
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> bool:

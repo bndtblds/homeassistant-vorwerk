@@ -6,11 +6,19 @@ from datetime import timedelta
 VORWERK_DOMAIN = "vorwerk"
 
 VORWERK_ROBOTS = "robots"
+VORWERK_VR7_ROBOTS = "vr7_robots"
 VORWERK_ROBOT_NAME = "name"
 VORWERK_ROBOT_SERIAL = "serial"
 VORWERK_ROBOT_SECRET = "secret"
 VORWERK_ROBOT_TRAITS = "traits"
 VORWERK_ROBOT_ENDPOINT = "endpoint"
+
+VORWERK_VR7_ROBOT_ID = "id"
+VORWERK_VR7_ROBOT_NAME = "name"
+VORWERK_VR7_ROBOT_SERIAL = "serial"
+VORWERK_VR7_ROBOT_MODEL = "model"
+VORWERK_VR7_ROBOT_FIRMWARE = "firmware"
+VORWERK_VR7_ROBOT_VENDOR = "vendor"
 
 VORWERK_PLATFORMS = ["vacuum", "switch", "sensor"]
 

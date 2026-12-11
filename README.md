@@ -2,13 +2,13 @@
 
 [![HACS Default](https://img.shields.io/badge/HACS-Default-orange.svg)](https://www.hacs.xyz/)
 
-Control Vorwerk Kobold VR200 and VR300 robot vacuums from Home Assistant through the Vorwerk cloud account used by the MyKobold app.
+Control Vorwerk Kobold VR200 and VR300 robot vacuums from Home Assistant through the Vorwerk cloud account used by the MyKobold app. Experimental VR7 discovery is also included.
 
 ## Requirements
 
 - Home Assistant 2026.2.0 or newer
 - HACS
-- A MyKobold account with a VR200 or VR300
+- A MyKobold account with a VR200, VR300, or VR7
 - Internet access from Home Assistant
 
 Local-only control is not supported.
@@ -29,6 +29,8 @@ The integration is included in the default HACS store and does not need to be ad
 7. Enter the one-time code sent by Vorwerk.
 
 The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account. Robots are updated independently: reachable robots continue to work if another robot is offline. Unavailable robots are retried automatically and recover without reloading the integration.
+
+The same login also checks Vorwerk's Orbital device list for VR7 robots. Detected VR7 robots are added as devices for testing. VR7 entities, status updates, and control are not implemented yet. Existing installations continue to load without another login; discovering newly added VR7 robots requires adding the integration again during this test phase.
 
 ## Entities
 
@@ -114,5 +116,7 @@ Before opening a [GitHub issue](https://github.com/bndtblds/homeassistant-vorwer
 ## Credits and license
 
 This integration is a maintained fork of [`trunneml/homeassistant-vorwerk`](https://github.com/trunneml/homeassistant-vorwerk), which was originally based on Home Assistant's Neato integration and adapted for the Vorwerk authentication flow.
+
+VR7 discovery was developed with API research and collaboration from [`@jmzg93`](https://github.com/jmzg93), the original developer of the [`Kobold VR7 Home Assistant integration`](https://github.com/jmzg93/koboldVR7Integration).
 
 The project is licensed under the [Apache License 2.0](./LICENSE).
