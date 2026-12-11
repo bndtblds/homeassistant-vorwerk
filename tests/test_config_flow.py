@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -278,7 +278,10 @@ async def test_setup_multiple_robots_without_traits(hass: HomeAssistant) -> None
         patch.object(VorwerkSession, "send_email_otp"),
         patch.object(VorwerkSession, "fetch_token_passwordless", exchange_token),
         patch.object(VorwerkSession, "get", return_value=response) as get,
-        patch("custom_components.vorwerk.Robot", side_effect=robots) as robot_class,
+        patch(
+            "custom_components.vorwerk._async_create_robots",
+            new=AsyncMock(return_value=robots),
+        ) as create_robots,
     ):
         form = await hass.config_entries.flow.async_init(
             VORWERK_DOMAIN,
@@ -296,8 +299,7 @@ async def test_setup_multiple_robots_without_traits(hass: HomeAssistant) -> None
     assert [robot["traits"] for robot in entry.data[VORWERK_ROBOTS]] == [[], []]
     assert len(entry.runtime_data.robots) == 2
     get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
-    assert robot_class.call_count == 2
-    assert all(call.kwargs["traits"] == [] for call in robot_class.call_args_list)
+    create_robots.assert_awaited_once_with(hass, entry.data[VORWERK_ROBOTS])
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     assert len(devices) == 2

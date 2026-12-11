@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pybotvac.exceptions import NeatoRobotException
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -114,17 +114,23 @@ async def test_coordinator_logs_sanitized_failure_and_recovers(
 
 @pytest.mark.parametrize("error_type", [NeatoRobotException, Timeout])
 async def test_robot_initialization_errors_are_sanitized(
-    hass: HomeAssistant, config_entry: MockConfigEntry, error_type: type[Exception]
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    error_type: type[Exception],
 ) -> None:
-    """Keep connection failures during the constructor out of setup tracebacks."""
-    failed = hass.loop.create_future()
-    failed.set_exception(error_type("private-endpoint private-secret"))
+    """Keep isolated constructor failures out of integration logs."""
     with (
-        patch.object(hass, "async_add_executor_job", return_value=failed),
-        pytest.raises(ConfigEntryNotReady) as raised,
+        caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk"),
+        patch(
+            "pybotvac.robot.Robot.get_robot_state",
+            side_effect=error_type("private-endpoint private-secret"),
+        ),
     ):
-        await _async_create_robots(hass, config_entry.data["robots"])
-    rendered = "".join(traceback.format_exception(raised.value))
-    assert error_type.__name__ in rendered
-    assert "private-endpoint" not in rendered
-    assert "private-secret" not in rendered
+        robots = await _async_create_robots(hass, config_entry.data["robots"])
+
+    assert len(robots) == 1
+    assert error_type.__name__ in caplog.text
+    assert robot_log_id(robots[0]) in caplog.text
+    assert "private-endpoint" not in caplog.text
+    assert "private-secret" not in caplog.text

@@ -17,8 +17,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import service
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.typing import ConfigType
-from pybotvac.exceptions import NeatoException, NeatoRobotException
-from pybotvac.robot import Robot
+from pybotvac.exceptions import (
+    NeatoException,
+    NeatoRobotException,
+    NeatoUnsupportedDevice,
+)
+from pybotvac.robot import SUPPORTED_SERVICES, Robot
 from pybotvac.vorwerk import Vorwerk
 from requests import RequestException
 
@@ -119,7 +123,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> b
 
     await asyncio.gather(
         *(
-            robot_runtime.coordinator.async_config_entry_first_refresh()
+            robot_runtime.coordinator.async_refresh()
             for robot_runtime in runtime_robots
         )
     )
@@ -267,14 +271,31 @@ async def _async_create_robots(
     """Create Robot objects for all configured robots."""
 
     def create_robot(config: dict[str, Any]) -> Robot:
-        return Robot(
-            serial=config[VORWERK_ROBOT_SERIAL],
-            secret=config[VORWERK_ROBOT_SECRET],
-            traits=config.get(VORWERK_ROBOT_TRAITS, []),
-            vendor=Vorwerk(),
-            name=config[VORWERK_ROBOT_NAME],
-            endpoint=config.get(VORWERK_ROBOT_ENDPOINT, DEFAULT_ENDPOINT),
-        )
+        robot = Robot.__new__(Robot)
+        robot._vorwerk_compatibility_pending = True
+        try:
+            robot.__init__(
+                serial=config[VORWERK_ROBOT_SERIAL],
+                secret=config[VORWERK_ROBOT_SECRET],
+                traits=config.get(VORWERK_ROBOT_TRAITS, []),
+                vendor=Vorwerk(),
+                name=config[VORWERK_ROBOT_NAME],
+                endpoint=config.get(VORWERK_ROBOT_ENDPOINT, DEFAULT_ENDPOINT),
+            )
+        except NeatoUnsupportedDevice:
+            raise
+        except (NeatoRobotException, RequestException) as err:
+            # pybotvac initializes the robot connection details before its
+            # initial state request. Keep the object so its coordinator can
+            # retry this individual robot without blocking the account.
+            _LOGGER.warning(
+                "Unable to initialize Vorwerk %s (%s); updates will be retried",
+                robot_log_id(robot),
+                exception_summary(err),
+            )
+        else:
+            robot._vorwerk_compatibility_pending = False
+        return robot
 
     try:
         return await asyncio.gather(
@@ -298,11 +319,19 @@ class VorwerkRobotState:
         self.robot_state: dict[str, Any] = {}
         self.robot_info: dict[str, Any] = {}
         self.diagnostic_failures: set[str] | None = set()
+        self._compatibility_pending = (
+            getattr(robot, "_vorwerk_compatibility_pending", False) is True
+        )
 
     @property
     def available(self) -> bool:
         """Return whether the latest robot state is available."""
         return bool(self.robot_state)
+
+    @property
+    def compatibility_pending(self) -> bool:
+        """Return whether constructor compatibility still needs confirmation."""
+        return self._compatibility_pending
 
     def update(self) -> None:
         """Refresh robot information and state from the API."""
@@ -348,11 +377,31 @@ class VorwerkRobotState:
             raise
 
         if isinstance(state, dict):
+            self._validate_pending_compatibility(state)
             self.robot_state = state
             _LOGGER.debug("Vorwerk state refreshed for %s", robot_log_id(self.robot))
             return
 
         self.robot_state = {}
+
+    def _validate_pending_compatibility(self, state: dict[str, Any]) -> None:
+        """Complete the constructor compatibility check after recovery."""
+        if not self._compatibility_pending:
+            return
+
+        available_services = state.get("availableServices")
+        service_version = (
+            available_services.get("houseCleaning")
+            if isinstance(available_services, dict)
+            else None
+        )
+        if service_version not in SUPPORTED_SERVICES:
+            self.robot_state = {}
+            raise NeatoUnsupportedDevice(
+                "Service houseCleaning is not supported by this robot"
+            )
+
+        self._compatibility_pending = False
 
     @property
     def activity(self) -> VacuumActivity | None:

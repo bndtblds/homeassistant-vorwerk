@@ -45,6 +45,18 @@ class VorwerkEntity(CoordinatorEntity[VorwerkDataUpdateCoordinator]):
         """Run a blocking robot command and optionally refresh the coordinator."""
         operation = getattr(command, "__name__", type(command).__name__)
         robot_id = robot_log_id(self.robot)
+        if self.robot_state.compatibility_pending:
+            _LOGGER.warning(
+                "Blocked Vorwerk command %s for %s pending compatibility check",
+                operation,
+                robot_id,
+            )
+            raise HomeAssistantError(
+                translation_domain=VORWERK_DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"robot": self.robot.name},
+            )
+
         started_at = monotonic()
         _LOGGER.debug("Starting Vorwerk command %s for %s", operation, robot_id)
         try:
