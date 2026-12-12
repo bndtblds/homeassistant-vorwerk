@@ -170,6 +170,7 @@ def test_fetch_robots_maps_cloud_response() -> None:
 
     flow = VorwerkConfigFlow()
     flow._session = MagicMock()
+    flow._session.id_token = "stored-only-for-vr7"
     flow._session.fetch_robot_list.return_value = [
         {
             "name": "Upstairs",
@@ -198,6 +199,7 @@ def test_fetch_robots_maps_cloud_response() -> None:
     flow._session.fetch_token_passwordless.assert_called_once_with(
         "owner@example.com", "123456"
     )
+    assert flow._vr7_id_token is None
     flow._session.validate_token.assert_called_once_with()
     flow._session.fetch_robot_list.assert_called_once_with()
 

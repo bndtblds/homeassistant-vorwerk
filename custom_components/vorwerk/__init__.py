@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import voluptuous as vol
@@ -16,6 +16,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import service
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.typing import ConfigType
 from pybotvac.exceptions import (
@@ -48,6 +49,7 @@ from .const import (
     VORWERK_ROBOT_SERIAL,
     VORWERK_ROBOT_TRAITS,
     VORWERK_ROBOTS,
+    VORWERK_VR7_ID_TOKEN,
     VORWERK_VR7_ROBOT_FIRMWARE,
     VORWERK_VR7_ROBOT_ID,
     VORWERK_VR7_ROBOT_MODEL,
@@ -57,6 +59,7 @@ from .const import (
 )
 from .coordinator import VorwerkDataUpdateCoordinator
 from .diagnostics import exception_summary, robot_log_id, timed_robot_call
+from .vr7 import VorwerkVr7Runtime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,6 +93,7 @@ class VorwerkRuntimeData:
     """Runtime data stored on the config entry."""
 
     robots: list[VorwerkRobotRuntime]
+    vr7_robots: list[VorwerkVr7Runtime] = field(default_factory=list)
 
 
 VorwerkConfigEntry = ConfigEntry[VorwerkRuntimeData]
@@ -115,6 +119,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> b
     await _async_migrate_schedule_switch_entities(hass, entry, robots)
     await _async_reset_entity_display_names(hass, entry, robots)
     runtime_robots: list[VorwerkRobotRuntime] = []
+    vr7_runtime_robots = _create_vr7_runtimes(hass, entry)
 
     for robot in robots:
         robot_state = VorwerkRobotState(robot)
@@ -136,9 +141,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> b
         )
     )
 
-    entry.runtime_data = VorwerkRuntimeData(robots=runtime_robots)
+    entry.runtime_data = VorwerkRuntimeData(
+        robots=runtime_robots,
+        vr7_robots=vr7_runtime_robots,
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    for vr7_runtime in vr7_runtime_robots:
+        vr7_runtime.start()
     return True
+
+
+def _create_vr7_runtimes(
+    hass: HomeAssistant, entry: VorwerkConfigEntry
+) -> list[VorwerkVr7Runtime]:
+    """Create VR7 runtimes only for entries that contain a VR7 token."""
+    id_token = entry.data.get(VORWERK_VR7_ID_TOKEN)
+    if not isinstance(id_token, str) or not id_token:
+        return []
+    return [
+        VorwerkVr7Runtime(
+            async_get_clientsession(hass),
+            robot,
+            id_token,
+            hass.config.language,
+        )
+        for robot in entry.data.get(VORWERK_VR7_ROBOTS, [])
+    ]
 
 
 def _register_vr7_devices(hass: HomeAssistant, entry: VorwerkConfigEntry) -> None:
@@ -150,7 +178,7 @@ def _register_vr7_devices(hass: HomeAssistant, entry: VorwerkConfigEntry) -> Non
             config_entry_id=entry.entry_id,
             identifiers={(VORWERK_DOMAIN, f"vr7_{robot_id}")},
             manufacturer=robot[VORWERK_VR7_ROBOT_VENDOR] or "Vorwerk",
-            model=robot[VORWERK_VR7_ROBOT_MODEL] or "VR7",
+            model=robot[VORWERK_VR7_ROBOT_MODEL] or None,
             name=robot[VORWERK_VR7_ROBOT_NAME],
             sw_version=robot[VORWERK_VR7_ROBOT_FIRMWARE] or None,
         )
@@ -160,6 +188,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: VorwerkConfigEntry) -> 
     """Unload a Vorwerk config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        await asyncio.gather(
+            *(runtime.stop() for runtime in entry.runtime_data.vr7_robots)
+        )
         for runtime in entry.runtime_data.robots:
             runtime.state.diagnostic_failures = None
     return unloaded

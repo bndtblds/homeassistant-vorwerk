@@ -18,6 +18,7 @@ from . import VorwerkConfigEntry
 from .const import ROBOT_API_TIMEOUT, VORWERK_DOMAIN
 from .diagnostics import exception_summary, robot_log_id, timed_robot_call
 from .entity import VorwerkEntity
+from .vr7 import VorwerkVr7Runtime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,7 +36,52 @@ async def async_setup_entry(
             VorwerkVacuumEntity(robot_runtime.coordinator)
             for robot_runtime in entry.runtime_data.robots
         ]
+        + [VorwerkVr7VacuumEntity(runtime) for runtime in entry.runtime_data.vr7_robots]
     )
+
+
+class VorwerkVr7VacuumEntity(StateVacuumEntity):
+    """Read-only VR7 status received through Companion."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:robot-vacuum"
+    _attr_name = None
+    _attr_supported_features = VacuumEntityFeature.STATE
+
+    def __init__(self, runtime: VorwerkVr7Runtime) -> None:
+        """Initialize the VR7 entity."""
+        self._runtime = runtime
+        self._attr_unique_id = runtime.unique_id
+        self._attr_device_info = runtime.device_info
+        self._remove_listener = None
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to this robot's state only."""
+        self._remove_listener = self._runtime.async_add_listener(
+            self.async_write_ha_state
+        )
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Remove the runtime listener."""
+        if self._remove_listener is not None:
+            self._remove_listener()
+            self._remove_listener = None
+
+    @property
+    def available(self) -> bool:
+        """Return whether this robot has a live Companion state."""
+        return self._runtime.state.available
+
+    @property
+    def activity(self) -> VacuumActivity | None:
+        """Return the mapped Companion activity."""
+        return self._runtime.state.activity
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the minimal readable Companion status."""
+        status = self._runtime.state.status
+        return {ATTR_STATUS: status} if status is not None else {}
 
 
 class VorwerkVacuumEntity(VorwerkEntity, StateVacuumEntity):

@@ -91,6 +91,16 @@ def test_empty_orbital_list_is_successful() -> None:
     response.raise_for_status.assert_called_once_with()
 
 
+def test_missing_model_is_not_guessed() -> None:
+    """Display a model only when Orbital supplies a reliable value."""
+    response = MagicMock()
+    response.json.return_value = [{"id": "orbital-id", "name": "Living room"}]
+
+    robots = VorwerkVr7DiscoveryClient._validate_robot_list_response(response)
+
+    assert robots[0][VORWERK_VR7_ROBOT_MODEL] == ""
+
+
 @pytest.mark.parametrize("payload", [{}, None, ["invalid"], [{"name": "VR7"}]])
 def test_invalid_orbital_response_is_not_an_empty_list(payload: object) -> None:
     """Reject invalid responses instead of treating them as no devices."""
@@ -107,6 +117,7 @@ def test_beehive_failure_does_not_block_orbital(
     """Return VR7 devices when only the legacy API is unavailable."""
     flow = VorwerkConfigFlow()
     flow._session = MagicMock()
+    flow._session.id_token = "vr7-account-token"
     flow._session.fetch_robot_list.side_effect = HTTPError(
         response=MagicMock(status_code=503)
     )
@@ -122,6 +133,7 @@ def test_beehive_failure_does_not_block_orbital(
             [],
             [_vr7_robot()],
         )
+    assert flow._vr7_id_token == "vr7-account-token"
 
 
 def test_orbital_failure_does_not_replace_beehive_devices() -> None:

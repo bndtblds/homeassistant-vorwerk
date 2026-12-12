@@ -21,6 +21,7 @@ from .const import (
     VORWERK_ROBOT_SERIAL,
     VORWERK_ROBOT_TRAITS,
     VORWERK_ROBOTS,
+    VORWERK_VR7_ID_TOKEN,
     VORWERK_VR7_ROBOTS,
 )
 from .diagnostics import timed_cloud_call
@@ -61,6 +62,7 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
         """Initialize the config flow."""
         self._email: str | None = None
         self._session = VorwerkSession()
+        self._vr7_id_token: str | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -108,13 +110,17 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
             except VorwerkRobotListResponseError:
                 errors["base"] = "invalid_robot_list"
             else:
+                entry_data: dict[str, Any] = {
+                    CONF_EMAIL: self._email,
+                    VORWERK_ROBOTS: robots,
+                    VORWERK_VR7_ROBOTS: vr7_robots,
+                }
+                id_token = self._vr7_id_token
+                if vr7_robots and isinstance(id_token, str) and id_token:
+                    entry_data[VORWERK_VR7_ID_TOKEN] = id_token
                 return self.async_create_entry(
                     title=self._email,
-                    data={
-                        CONF_EMAIL: self._email,
-                        VORWERK_ROBOTS: robots,
-                        VORWERK_VR7_ROBOTS: vr7_robots,
-                    },
+                    data=entry_data,
                 )
 
         return self.async_show_form(
@@ -179,6 +185,7 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
                 raise VorwerkRobotListResponseError from None
             raise VorwerkRobotListError from None
 
+        self._vr7_id_token = self._session.id_token if vr7_robots else None
         return beehive_robots, vr7_robots
 
     def _send_email_otp(self, email: str) -> None:

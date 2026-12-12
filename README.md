@@ -2,7 +2,7 @@
 
 [![HACS Default](https://img.shields.io/badge/HACS-Default-orange.svg)](https://www.hacs.xyz/)
 
-Control Vorwerk Kobold VR200 and VR300 robot vacuums from Home Assistant through the Vorwerk cloud account used by the MyKobold app. Experimental VR7 discovery is also included.
+Connect Vorwerk Kobold VR200, VR300, and VR7 robot vacuums to Home Assistant through the Vorwerk cloud account used by the MyKobold app. VR7 support currently provides status and battery information.
 
 ## Requirements
 
@@ -30,15 +30,15 @@ The integration is included in the default HACS store and does not need to be ad
 
 The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account. Robots are updated independently: reachable robots continue to work if another robot is offline. Unavailable robots are retried automatically and recover without reloading the integration.
 
-The same login also checks Vorwerk's Orbital device list for VR7 robots. Detected VR7 robots are added as devices for testing. VR7 entities, status updates, and control are not implemented yet. Existing installations continue to load without another login; discovering newly added VR7 robots requires adding the integration again during this test phase.
+The same login also checks Vorwerk's Orbital device list for VR7 robots. Each VR7 uses its own Companion status connection, so one unavailable robot does not affect the others. Connections recover automatically after temporary failures. Existing installations without a VR7 continue to load without another login. Discovering a newly added VR7 requires adding the integration again during this test phase.
 
 ## Entities
 
 | Entity | Purpose |
 | --- | --- |
-| Vacuum | Start or resume, pause, stop, return to base, locate, and spot clean |
+| Vacuum | VR200/VR300 control and status; read-only status for VR7 |
 | Battery sensor | Battery charge in percent |
-| Schedule switch | Enable or disable the schedule stored on the robot |
+| Schedule switch | Enable or disable the VR200/VR300 schedule stored on the robot |
 
 ## Vacuum states and status
 
@@ -105,6 +105,7 @@ Home Assistant preserves entity registry customizations. Rename the entities on 
 
 - The integration depends on the unofficial Vorwerk cloud interface and the `pybotvac` library. Cloud changes or outages can interrupt operation.
 - Map images and map sensor entities are not provided.
+- VR7 control, maps, and zones are not provided yet.
 - A normal start can use the mode selected by the robot or cloud. Use `vorwerk.custom_cleaning` to select Eco or Turbo explicitly.
 
 ## Updates and support

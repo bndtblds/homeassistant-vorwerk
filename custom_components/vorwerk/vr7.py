@@ -5,12 +5,24 @@ developer of the Kobold VR7 Home Assistant integration.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
+from uuid import uuid4
 
+import aiohttp
 import requests
+from homeassistant.components.vacuum import VacuumActivity
+from homeassistant.helpers.entity import DeviceInfo
 
 from .const import (
+    COMPANION_APP_HEADERS,
+    COMPANION_HOST,
+    COMPANION_WS_URL,
+    VORWERK_DOMAIN,
     VORWERK_VR7_ROBOT_FIRMWARE,
     VORWERK_VR7_ROBOT_ID,
     VORWERK_VR7_ROBOT_MODEL,
@@ -25,6 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 ORBITAL_ROBOT_LIST_URL = "https://orbital.ksecosys.com/users/me/robots"
 ORBITAL_ACCEPT = "application/vnd.neato.orbital-http.v1+json"
 ORBITAL_TIMEOUT = 10
+COMPANION_RECONNECT_DELAYS = (1, 5, 30, 60, 300)
 
 
 class VorwerkVr7RobotListResponseError(Exception):
@@ -90,7 +103,7 @@ class VorwerkVr7DiscoveryClient:
 
             optional_fields = {
                 VORWERK_VR7_ROBOT_SERIAL: robot.get("serial", ""),
-                VORWERK_VR7_ROBOT_MODEL: robot.get("model_name", "VR7"),
+                VORWERK_VR7_ROBOT_MODEL: robot.get("model_name", ""),
                 VORWERK_VR7_ROBOT_FIRMWARE: robot.get("firmware", ""),
                 VORWERK_VR7_ROBOT_VENDOR: robot.get("vendor", "Vorwerk"),
             }
@@ -106,3 +119,321 @@ class VorwerkVr7DiscoveryClient:
             )
 
         return robots
+
+
+class VorwerkVr7AuthenticationError(Exception):
+    """Raised when Companion rejects the account token."""
+
+
+class VorwerkVr7MessageError(Exception):
+    """Raised when a Companion message has an invalid structure."""
+
+
+@dataclass(frozen=True, slots=True)
+class VorwerkVr7State:
+    """Latest state received for one VR7."""
+
+    activity: VacuumActivity | None = None
+    status: str | None = None
+    battery_level: int | None = None
+    available: bool = False
+
+
+class VorwerkVr7Runtime:
+    """Maintain one independent Companion connection for one VR7."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        robot: dict[str, str],
+        id_token: str,
+        language: str,
+    ) -> None:
+        """Initialize an isolated robot runtime."""
+        self._session = session
+        self.robot = robot
+        self._id_token = id_token
+        normalized_language = language.replace("_", "-")
+        language_parts = normalized_language.split("-")
+        self._language = (
+            f"{language_parts[0].lower()}-{language_parts[-1].upper()}"
+            if len(language_parts[0]) == 2
+            else normalized_language
+        )
+        self._listeners: set[Callable[[], None]] = set()
+        self._task: asyncio.Task[None] | None = None
+        self._websocket: aiohttp.ClientWebSocketResponse | None = None
+        self._stopping = False
+        self._failed_operations: set[str] = set()
+        self.state = VorwerkVr7State()
+
+    @property
+    def robot_id(self) -> str:
+        """Return the stable Orbital device ID."""
+        return self.robot[VORWERK_VR7_ROBOT_ID]
+
+    @property
+    def unique_id(self) -> str:
+        """Return the backend-specific Home Assistant ID."""
+        return f"vr7_{self.robot_id}"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return reliable Orbital device metadata."""
+        model = self.robot[VORWERK_VR7_ROBOT_MODEL] or None
+        return DeviceInfo(
+            identifiers={(VORWERK_DOMAIN, self.unique_id)},
+            manufacturer=self.robot[VORWERK_VR7_ROBOT_VENDOR] or "Vorwerk",
+            model=model,
+            name=self.robot[VORWERK_VR7_ROBOT_NAME],
+            sw_version=self.robot[VORWERK_VR7_ROBOT_FIRMWARE] or None,
+        )
+
+    def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Subscribe an entity to state changes."""
+        self._listeners.add(listener)
+        return lambda: self._listeners.discard(listener)
+
+    def start(self) -> None:
+        """Start the background connection loop."""
+        if self._task is None or self._task.done():
+            self._stopping = False
+            self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        """Close the WebSocket and wait for the background task."""
+        self._stopping = True
+        if self._websocket is not None and not self._websocket.closed:
+            await self._websocket.close()
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        self._task = None
+        self._websocket = None
+
+    async def _run(self) -> None:
+        retry = 0
+        while not self._stopping:
+            try:
+                bearer = await self._fetch_websocket_bearer()
+                self._websocket = await self._session.ws_connect(
+                    COMPANION_WS_URL,
+                    headers=self._headers(authorization=bearer),
+                    autoping=True,
+                )
+                retry = 0
+                self._failed_operations.clear()
+                await self._join_robot_channel(self._websocket)
+                await self._listen(self._websocket)
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - Log safe metadata only.
+                operation = (
+                    "Companion authentication"
+                    if isinstance(err, VorwerkVr7AuthenticationError)
+                    else "Companion connection"
+                )
+                if operation not in self._failed_operations:
+                    _LOGGER.warning(
+                        "Vorwerk %s failed (%s)",
+                        operation,
+                        type(err).__name__,
+                    )
+                    self._failed_operations.add(operation)
+            finally:
+                self._set_unavailable()
+                if self._websocket is not None and not self._websocket.closed:
+                    await self._websocket.close()
+                self._websocket = None
+
+            if self._stopping:
+                return
+            delay = COMPANION_RECONNECT_DELAYS[
+                min(retry, len(COMPANION_RECONNECT_DELAYS) - 1)
+            ]
+            retry += 1
+            await asyncio.sleep(delay)
+
+    async def _fetch_websocket_bearer(self) -> str:
+        """Exchange the stored account token for a short-lived bearer."""
+        url = f"{COMPANION_HOST}/api/v1/profile/login"
+        async with self._session.post(
+            url,
+            headers=self._headers(authorization=f"Bearer {self._id_token}"),
+        ) as response:
+            await response.read()
+            if response.status in (401, 403):
+                raise VorwerkVr7AuthenticationError
+            if response.status != 200:
+                raise aiohttp.ClientResponseError(
+                    response.request_info,
+                    response.history,
+                    status=response.status,
+                )
+            authorization = response.headers.get("Authorization")
+            if not authorization:
+                raise VorwerkVr7AuthenticationError
+            return authorization
+
+    def _headers(self, authorization: str) -> dict[str, str]:
+        """Build Companion headers without logging their values."""
+        return {
+            **COMPANION_APP_HEADERS,
+            "Accept-Language": self._language,
+            "Authorization": authorization,
+        }
+
+    async def _join_robot_channel(
+        self, websocket: aiohttp.ClientWebSocketResponse
+    ) -> None:
+        """Join only this robot's channel and request its current state."""
+        topic = f"robots:{self.robot_id}"
+        await websocket.send_json(["1", "2", topic, "phx_join", {}])
+        await websocket.send_json(
+            ["1", "3", topic, "last_state", {"request_id": str(uuid4())}]
+        )
+
+    async def _listen(self, websocket: aiohttp.ClientWebSocketResponse) -> None:
+        """Receive robot states and keep the Phoenix channel alive."""
+        heartbeat_ref = 3
+        while not self._stopping and not websocket.closed:
+            try:
+                message = await asyncio.wait_for(websocket.receive(), timeout=30)
+            except TimeoutError:
+                heartbeat_ref += 1
+                await websocket.send_json(
+                    [None, str(heartbeat_ref), "phoenix", "heartbeat", {}]
+                )
+                continue
+
+            if message.type == aiohttp.WSMsgType.TEXT:
+                self.process_message(message.data)
+            elif message.type in {
+                aiohttp.WSMsgType.CLOSED,
+                aiohttp.WSMsgType.CLOSING,
+                aiohttp.WSMsgType.ERROR,
+            }:
+                return
+
+    def process_message(self, raw_message: str) -> bool:
+        """Apply a valid message for this robot, returning whether state changed."""
+        try:
+            message = json.loads(raw_message)
+            body = self._message_body(message)
+            new_state = self._parse_state(body)
+        except (TypeError, ValueError, KeyError, VorwerkVr7MessageError):
+            return False
+
+        if new_state == self.state:
+            return False
+        self.state = new_state
+        for listener in tuple(self._listeners):
+            listener()
+        return True
+
+    def _message_body(self, message: Any) -> dict[str, Any]:
+        """Return a state body only when it belongs to this robot."""
+        if isinstance(message, list):
+            if len(message) < 5 or message[2] != f"robots:{self.robot_id}":
+                raise VorwerkVr7MessageError
+            event = message[3]
+            payload = message[4]
+            if not isinstance(payload, dict):
+                raise VorwerkVr7MessageError
+            if event == "phx_reply":
+                body = payload.get("response", {}).get("body")
+            elif event == "last_state":
+                body = payload.get("body")
+            elif event == "state_changed":
+                body = payload.get("state")
+            else:
+                raise VorwerkVr7MessageError
+        elif isinstance(message, dict) and message.get("event_type") == "state_changed":
+            payload = message.get("payload")
+            if not isinstance(payload, dict):
+                raise VorwerkVr7MessageError
+            message_robot_id = payload.get("robot_id") or payload.get("robotId")
+            if message_robot_id is not None and message_robot_id != self.robot_id:
+                raise VorwerkVr7MessageError
+            body = payload.get("state")
+        else:
+            raise VorwerkVr7MessageError
+
+        if not isinstance(body, dict):
+            raise VorwerkVr7MessageError
+        return body
+
+    @staticmethod
+    def _parse_state(body: dict[str, Any]) -> VorwerkVr7State:
+        """Map the minimal Companion status fields used by Home Assistant."""
+        state = body.get("state")
+        action = body.get("action")
+        details = body.get("details", {})
+        errors = body.get("errors", [])
+        if not isinstance(details, dict) or not isinstance(errors, list):
+            raise VorwerkVr7MessageError
+
+        if errors:
+            activity = VacuumActivity.ERROR
+            first_error = errors[0] if isinstance(errors[0], dict) else {}
+            error_code = first_error.get("code")
+            status = _readable_status(error_code) if isinstance(error_code, str) else "Error"
+        elif action in {"cleaning", "fast_mapping", "mapping", "map_creation", "spot_cleaning"}:
+            activity = VacuumActivity.CLEANING
+            status = _readable_status(action)
+        elif action in {"docking", "returning", "going_home"}:
+            activity = VacuumActivity.RETURNING
+            status = "Returning"
+        elif state == "paused":
+            activity = VacuumActivity.PAUSED
+            status = "Paused"
+        elif state == "idle" and details.get("is_docked") is True:
+            activity = VacuumActivity.DOCKED
+            status = "Charging" if details.get("is_charging") else "Docked"
+        elif state == "idle":
+            activity = VacuumActivity.IDLE
+            status = "Stopped"
+        elif state == "busy":
+            activity = VacuumActivity.CLEANING
+            status = _readable_status(action) if isinstance(action, str) else "Busy"
+        else:
+            activity = None
+            status = _readable_status(state) if isinstance(state, str) else None
+
+        charge = details.get("charge")
+        if isinstance(charge, bool):
+            battery_level = None
+        elif isinstance(charge, (int, float)) and 0 <= charge <= 100:
+            battery_level = int(charge)
+        else:
+            battery_level = None
+
+        return VorwerkVr7State(
+            activity=activity,
+            status=status,
+            battery_level=battery_level,
+            available=True,
+        )
+
+    def _set_unavailable(self) -> None:
+        """Mark only this robot unavailable and notify once."""
+        if not self.state.available:
+            return
+        self.state = VorwerkVr7State(
+            activity=self.state.activity,
+            status=self.state.status,
+            battery_level=self.state.battery_level,
+            available=False,
+        )
+        for listener in tuple(self._listeners):
+            listener()
+
+
+def _readable_status(value: str | None) -> str | None:
+    """Return a small English status without exposing cloud payload data."""
+    if value is None:
+        return None
+    return value.replace("_", " ").capitalize()
