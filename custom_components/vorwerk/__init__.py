@@ -8,7 +8,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.vacuum import DOMAIN as VACUUM_DOMAIN
-from homeassistant.components.vacuum import VacuumActivity
+from homeassistant.components.vacuum import VacuumActivity, VacuumEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -108,6 +108,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         entity_domain=VACUUM_DOMAIN,
         schema=CUSTOM_CLEANING_SCHEMA,
         func="async_custom_cleaning",
+        required_features=[VacuumEntityFeature.START],
     )
     return True
 

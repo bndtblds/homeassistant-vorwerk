@@ -10,6 +10,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -38,6 +39,8 @@ ORBITAL_ROBOT_LIST_URL = "https://orbital.ksecosys.com/users/me/robots"
 ORBITAL_ACCEPT = "application/vnd.neato.orbital-http.v1+json"
 ORBITAL_TIMEOUT = 10
 COMPANION_RECONNECT_DELAYS = (1, 5, 30, 60, 300)
+COMPANION_STATUS_INTERVAL = 5 * 60
+COMPANION_STATUS_TIMEOUT = 30
 
 
 class VorwerkVr7RobotListResponseError(Exception):
@@ -165,6 +168,8 @@ class VorwerkVr7Runtime:
         self._websocket: aiohttp.ClientWebSocketResponse | None = None
         self._stopping = False
         self._failed_operations: set[str] = set()
+        self._connection_received_status = False
+        self._ref_counter = 0
         self.state = VorwerkVr7State()
 
     @property
@@ -217,6 +222,7 @@ class VorwerkVr7Runtime:
     async def _run(self) -> None:
         retry = 0
         while not self._stopping:
+            self._connection_received_status = False
             try:
                 bearer = await self._fetch_websocket_bearer()
                 self._websocket = await self._session.ws_connect(
@@ -224,8 +230,7 @@ class VorwerkVr7Runtime:
                     headers=self._headers(authorization=bearer),
                     autoping=True,
                 )
-                retry = 0
-                self._failed_operations.clear()
+                self._ref_counter = 0
                 await self._join_robot_channel(self._websocket)
                 await self._listen(self._websocket)
             except asyncio.CancelledError:
@@ -251,6 +256,9 @@ class VorwerkVr7Runtime:
 
             if self._stopping:
                 return
+            if self._connection_received_status:
+                retry = 0
+                self._failed_operations.clear()
             delay = COMPANION_RECONNECT_DELAYS[
                 min(retry, len(COMPANION_RECONNECT_DELAYS) - 1)
             ]
@@ -291,26 +299,64 @@ class VorwerkVr7Runtime:
     ) -> None:
         """Join only this robot's channel and request its current state."""
         topic = f"robots:{self.robot_id}"
-        await websocket.send_json(["1", "2", topic, "phx_join", {}])
+        join_ref = self._next_ref()
         await websocket.send_json(
-            ["1", "3", topic, "last_state", {"request_id": str(uuid4())}]
+            [join_ref, self._next_ref(), topic, "phx_join", {}]
+        )
+        await self._request_last_state(websocket, join_ref)
+
+    async def _request_last_state(
+        self,
+        websocket: aiohttp.ClientWebSocketResponse,
+        join_ref: str,
+    ) -> None:
+        """Actively request this robot's current status."""
+        await websocket.send_json(
+            [
+                join_ref,
+                self._next_ref(),
+                f"robots:{self.robot_id}",
+                "last_state",
+                {"request_id": str(uuid4())},
+            ]
         )
 
     async def _listen(self, websocket: aiohttp.ClientWebSocketResponse) -> None:
-        """Receive robot states and keep the Phoenix channel alive."""
-        heartbeat_ref = 3
+        """Receive states, probe inactive robots, and keep Phoenix alive."""
+        join_ref = "1"
+        status_deadline = monotonic() + COMPANION_STATUS_TIMEOUT
+        status_request_pending = True
         while not self._stopping and not websocket.closed:
+            now = monotonic()
+            receive_timeout = min(30, max(0, status_deadline - now))
             try:
-                message = await asyncio.wait_for(websocket.receive(), timeout=30)
+                message = await asyncio.wait_for(
+                    websocket.receive(), timeout=receive_timeout
+                )
             except TimeoutError:
-                heartbeat_ref += 1
+                now = monotonic()
+                if now >= status_deadline:
+                    if status_request_pending:
+                        raise VorwerkVr7MessageError from None
+                    await self._request_last_state(websocket, join_ref)
+                    status_request_pending = True
+                    status_deadline = now + COMPANION_STATUS_TIMEOUT
+                    continue
                 await websocket.send_json(
-                    [None, str(heartbeat_ref), "phoenix", "heartbeat", {}]
+                    [None, self._next_ref(), "phoenix", "heartbeat", {}]
                 )
                 continue
 
             if message.type == aiohttp.WSMsgType.TEXT:
-                self.process_message(message.data)
+                parsed = self._decode_message(message.data)
+                if self._is_channel_failure(parsed):
+                    raise VorwerkVr7MessageError
+                valid, _changed = self._process_message(parsed)
+                if valid:
+                    self._connection_received_status = True
+                    self._failed_operations.clear()
+                    status_request_pending = False
+                    status_deadline = monotonic() + COMPANION_STATUS_INTERVAL
             elif message.type in {
                 aiohttp.WSMsgType.CLOSED,
                 aiohttp.WSMsgType.CLOSING,
@@ -318,21 +364,52 @@ class VorwerkVr7Runtime:
             }:
                 return
 
+    def _next_ref(self) -> str:
+        """Return the next Phoenix message reference."""
+        self._ref_counter += 1
+        return str(self._ref_counter)
+
+    def _decode_message(self, raw_message: str) -> Any:
+        """Decode one Companion message."""
+        try:
+            return json.loads(raw_message)
+        except (TypeError, ValueError):
+            raise VorwerkVr7MessageError from None
+
+    def _is_channel_failure(self, message: Any) -> bool:
+        """Return whether Phoenix reported a failure for this robot channel."""
+        if not isinstance(message, list) or len(message) < 5:
+            return False
+        if message[2] != f"robots:{self.robot_id}":
+            return False
+        if message[3] in {"phx_error", "phx_close"}:
+            return True
+        payload = message[4]
+        return (
+            message[3] == "phx_reply"
+            and isinstance(payload, dict)
+            and payload.get("status") == "error"
+        )
+
     def process_message(self, raw_message: str) -> bool:
         """Apply a valid message for this robot, returning whether state changed."""
         try:
-            message = json.loads(raw_message)
-            body = self._message_body(message)
-            new_state = self._parse_state(body)
-        except (TypeError, ValueError, KeyError, VorwerkVr7MessageError):
+            message = self._decode_message(raw_message)
+            _valid, changed = self._process_message(message)
+        except (KeyError, VorwerkVr7MessageError):
             return False
+        return changed
 
+    def _process_message(self, message: Any) -> tuple[bool, bool]:
+        """Apply a decoded status and distinguish validity from state changes."""
+        body = self._message_body(message)
+        new_state = self._parse_state(body)
         if new_state == self.state:
-            return False
+            return True, False
         self.state = new_state
         for listener in tuple(self._listeners):
             listener()
-        return True
+        return True, True
 
     def _message_body(self, message: Any) -> dict[str, Any]:
         """Return a state body only when it belongs to this robot."""
@@ -356,7 +433,7 @@ class VorwerkVr7Runtime:
             if not isinstance(payload, dict):
                 raise VorwerkVr7MessageError
             message_robot_id = payload.get("robot_id") or payload.get("robotId")
-            if message_robot_id is not None and message_robot_id != self.robot_id:
+            if message_robot_id != self.robot_id:
                 raise VorwerkVr7MessageError
             body = payload.get("state")
         else:
@@ -381,15 +458,15 @@ class VorwerkVr7Runtime:
             first_error = errors[0] if isinstance(errors[0], dict) else {}
             error_code = first_error.get("code")
             status = _readable_status(error_code) if isinstance(error_code, str) else "Error"
+        elif state == "paused":
+            activity = VacuumActivity.PAUSED
+            status = "Paused"
         elif action in {"cleaning", "fast_mapping", "mapping", "map_creation", "spot_cleaning"}:
             activity = VacuumActivity.CLEANING
             status = _readable_status(action)
         elif action in {"docking", "returning", "going_home"}:
             activity = VacuumActivity.RETURNING
             status = "Returning"
-        elif state == "paused":
-            activity = VacuumActivity.PAUSED
-            status = "Paused"
         elif state == "idle" and details.get("is_docked") is True:
             activity = VacuumActivity.DOCKED
             status = "Charging" if details.get("is_charging") else "Docked"

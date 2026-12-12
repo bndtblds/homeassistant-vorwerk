@@ -80,6 +80,12 @@ def test_vr7_messages_are_owned_by_device_and_duplicates_are_ignored() -> None:
         "{}",
         json.dumps(["1", "2", "robots:robot-one", "phx_reply", {"response": {}}]),
         json.dumps({"event_type": "state_changed", "payload": {"robot_id": "other"}}),
+        json.dumps(
+            {
+                "event_type": "state_changed",
+                "payload": {"state": {"state": "idle", "details": {}}},
+            }
+        ),
     ],
 )
 def test_vr7_rejects_malformed_and_mismatched_messages(raw_message: str) -> None:
@@ -137,6 +143,16 @@ def test_vr7_plain_event_updates_only_matching_robot() -> None:
             VacuumActivity.PAUSED,
             "Paused",
             None,
+        ),
+        (
+            {
+                "action": "cleaning",
+                "state": "paused",
+                "details": {"charge": 50},
+            },
+            VacuumActivity.PAUSED,
+            "Paused",
+            50,
         ),
         (
             {"state": "idle", "details": {"charge": 101}},
@@ -286,6 +302,153 @@ async def test_robot_channel_and_heartbeat_use_only_target_device() -> None:
         "heartbeat",
         {},
     ]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        ["1", "2", "robots:robot-one", "phx_error", {}],
+        ["1", "2", "robots:robot-one", "phx_close", {}],
+        ["1", "2", "robots:robot-one", "phx_reply", {"status": "error"}],
+    ],
+)
+async def test_channel_failures_force_reconnect(event: list) -> None:
+    """Treat explicit failures of this robot channel as connection failures."""
+    runtime = _runtime()
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.receive = AsyncMock(
+        return_value=aiohttp.WSMessage(
+            aiohttp.WSMsgType.TEXT, json.dumps(event), None
+        )
+    )
+
+    with pytest.raises(VorwerkVr7MessageError):
+        await runtime._listen(websocket)
+
+
+async def test_missing_initial_status_forces_reconnect() -> None:
+    """Do not keep a channel available when its active status query is unanswered."""
+    runtime = _runtime()
+    runtime.process_message(_message("robot-one"))
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.close = AsyncMock()
+    websocket.receive = AsyncMock()
+    runtime._fetch_websocket_bearer = AsyncMock(
+        side_effect=["Bearer safe", asyncio.CancelledError]
+    )
+    runtime._session.ws_connect = AsyncMock(return_value=websocket)
+
+    async def timeout(awaitable, timeout):
+        awaitable.close()
+        raise TimeoutError
+
+    with (
+        patch("custom_components.vorwerk.vr7.COMPANION_STATUS_TIMEOUT", 0),
+        patch(
+            "custom_components.vorwerk.vr7.COMPANION_RECONNECT_DELAYS",
+            (0, 0, 0, 0, 0),
+        ),
+        patch("custom_components.vorwerk.vr7.asyncio.wait_for", timeout),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await runtime._run()
+
+    assert not runtime.state.available
+    assert runtime._session.ws_connect.await_count == 1
+    websocket.close.assert_awaited_once_with()
+
+
+async def test_inactive_robot_is_probed_before_reconnect() -> None:
+    """Keep an inactive robot available when an active status probe succeeds."""
+    runtime = _runtime()
+    raw_state = _message("robot-one", action="")
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.send_json = AsyncMock()
+    websocket.receive = AsyncMock(
+        side_effect=[
+            aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, raw_state, None),
+            aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, raw_state, None),
+            aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None),
+        ]
+    )
+    wait_calls = 0
+
+    async def wait_with_probe(awaitable, timeout):
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 2:
+            awaitable.close()
+            raise TimeoutError
+        return await awaitable
+
+    with (
+        patch("custom_components.vorwerk.vr7.COMPANION_STATUS_INTERVAL", 0),
+        patch("custom_components.vorwerk.vr7.asyncio.wait_for", wait_with_probe),
+    ):
+        await runtime._listen(websocket)
+
+    assert runtime.state.available
+    assert runtime._connection_received_status
+    assert any(
+        call.args[0][3] == "last_state"
+        for call in websocket.send_json.await_args_list
+    )
+
+
+async def test_reconnect_backoff_resets_only_after_valid_status() -> None:
+    """Reset retry escalation after a valid status, not after opening a socket."""
+    runtime = _runtime()
+    websocket = _WaitingWebSocket(_message("robot-one"))
+    websocket._messages.put_nowait(
+        aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None)
+    )
+    runtime._fetch_websocket_bearer = AsyncMock(
+        side_effect=[
+            VorwerkVr7AuthenticationError,
+            "Bearer safe",
+            VorwerkVr7AuthenticationError,
+        ]
+    )
+    runtime._session.ws_connect = AsyncMock(return_value=websocket)
+    delays: list[int] = []
+
+    async def record_delay(delay: int) -> None:
+        delays.append(delay)
+        if len(delays) == 3:
+            runtime._stopping = True
+
+    with patch("custom_components.vorwerk.vr7.asyncio.sleep", record_delay):
+        await runtime._run()
+
+    assert delays == [1, 1, 5]
+
+
+async def test_open_socket_without_status_does_not_reset_backoff() -> None:
+    """An opened socket alone must not count as a recovered robot."""
+    runtime = _runtime()
+    websocket = _WaitingWebSocket("ignored")
+    websocket._messages = asyncio.Queue()
+    websocket._messages.put_nowait(
+        aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None)
+    )
+    runtime._fetch_websocket_bearer = AsyncMock(
+        side_effect=[VorwerkVr7AuthenticationError, "Bearer safe"]
+    )
+    runtime._session.ws_connect = AsyncMock(return_value=websocket)
+    delays: list[int] = []
+
+    async def record_delay(delay: int) -> None:
+        delays.append(delay)
+        if len(delays) == 2:
+            runtime._stopping = True
+
+    with patch("custom_components.vorwerk.vr7.asyncio.sleep", record_delay):
+        await runtime._run()
+
+    assert delays == [1, 5]
 
 
 def test_vr7_disconnect_is_isolated_and_recovery_restores_state() -> None:

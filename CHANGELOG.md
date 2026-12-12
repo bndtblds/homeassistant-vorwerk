@@ -20,6 +20,9 @@ This project follows a simplified version of the guidelines from
 - Isolated VR7 connections by device, rejected mismatched and malformed status
   messages, suppressed duplicate states after reconnects, and closed background
   tasks during unload.
+- Reconnected VR7 status channels after failed probes, required explicit device
+  assignment for status events, kept paused status ahead of cleaning actions, and
+  limited custom cleaning to vacuums that support starting a cleaning run.
 
 ### Thanks
 Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
