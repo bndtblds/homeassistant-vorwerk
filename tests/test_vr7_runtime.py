@@ -14,6 +14,7 @@ from custom_components.vorwerk.sensor import VorwerkVr7BatterySensor
 from custom_components.vorwerk.vacuum import ATTR_STATUS, VorwerkVr7VacuumEntity
 from custom_components.vorwerk.vr7 import (
     VorwerkVr7AuthenticationError,
+    VorwerkVr7ChannelError,
     VorwerkVr7MessageError,
     VorwerkVr7Runtime,
     VorwerkVr7State,
@@ -323,8 +324,161 @@ async def test_channel_failures_force_reconnect(event: list) -> None:
         )
     )
 
-    with pytest.raises(VorwerkVr7MessageError):
+    with pytest.raises(VorwerkVr7ChannelError):
         await runtime._listen(websocket)
+
+
+async def test_listen_ignores_protocol_and_invalid_status_messages() -> None:
+    """Process a realistic stream without mistaking noise for channel failure."""
+    runtime = _runtime()
+    listener = MagicMock()
+    runtime.async_add_listener(listener)
+    messages = [
+        ["1", "2", "robots:robot-one", "phx_reply", {"status": "ok"}],
+        [None, "4", "phoenix", "phx_reply", {"status": "ok"}],
+        [
+            "1",
+            "5",
+            "robots:another-robot",
+            "last_state",
+            {"body": {"state": "idle", "details": {"charge": 10}}},
+        ],
+        "not-json",
+        ["1", "6", "robots:robot-one", "last_state", {"body": {}}],
+        json.loads(_message("robot-one", charge=76)),
+    ]
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.receive = AsyncMock(
+        side_effect=[
+            *(
+                aiohttp.WSMessage(
+                    aiohttp.WSMsgType.TEXT,
+                    message if isinstance(message, str) else json.dumps(message),
+                    None,
+                )
+                for message in messages
+            ),
+            aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None),
+        ]
+    )
+
+    await runtime._listen(websocket)
+
+    assert runtime.state.available
+    assert runtime.state.battery_level == 76
+    assert runtime._connection_received_status
+    listener.assert_called_once_with()
+
+
+async def test_empty_status_does_not_reset_watchdog() -> None:
+    """Keep waiting for a real state after acknowledgements and empty replies."""
+    runtime = _runtime()
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.receive = AsyncMock(
+        side_effect=[
+            aiohttp.WSMessage(
+                aiohttp.WSMsgType.TEXT,
+                json.dumps(
+                    [
+                        "1",
+                        "2",
+                        "robots:robot-one",
+                        "phx_reply",
+                        {"status": "ok"},
+                    ]
+                ),
+                None,
+            ),
+            aiohttp.WSMessage(
+                aiohttp.WSMsgType.TEXT,
+                json.dumps(
+                    ["1", "3", "robots:robot-one", "last_state", {"body": {}}]
+                ),
+                None,
+            ),
+        ]
+    )
+    wait_calls = 0
+
+    async def expire_after_messages(awaitable, timeout):
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 3:
+            awaitable.close()
+            raise TimeoutError
+        return await awaitable
+
+    with (
+        patch("custom_components.vorwerk.vr7.COMPANION_STATUS_TIMEOUT", 0),
+        patch(
+            "custom_components.vorwerk.vr7.asyncio.wait_for",
+            expire_after_messages,
+        ),
+        pytest.raises(VorwerkVr7MessageError),
+    ):
+        await runtime._listen(websocket)
+
+    assert not runtime.state.available
+    assert not runtime._connection_received_status
+
+
+async def test_full_sequence_reconnects_only_after_channel_failure() -> None:
+    """Reconnect after a real channel failure and accept the next valid state."""
+    runtime = _runtime()
+    failed_websocket = MagicMock()
+    failed_websocket.closed = False
+    failed_websocket.send_json = AsyncMock()
+    failed_websocket.close = AsyncMock()
+    failed_websocket.receive = AsyncMock(
+        side_effect=[
+            aiohttp.WSMessage(
+                aiohttp.WSMsgType.TEXT,
+                json.dumps(
+                    [
+                        "1",
+                        "2",
+                        "robots:robot-one",
+                        "phx_reply",
+                        {"status": "ok"},
+                    ]
+                ),
+                None,
+            ),
+            aiohttp.WSMessage(
+                aiohttp.WSMsgType.TEXT,
+                json.dumps(
+                    ["1", "3", "robots:robot-one", "phx_error", {}]
+                ),
+                None,
+            ),
+        ]
+    )
+    recovered_websocket = _WaitingWebSocket(_message("robot-one", charge=88))
+    runtime._fetch_websocket_bearer = AsyncMock(return_value="Bearer safe")
+    runtime._session.ws_connect = AsyncMock(
+        side_effect=[failed_websocket, recovered_websocket]
+    )
+
+    with patch(
+        "custom_components.vorwerk.vr7.COMPANION_RECONNECT_DELAYS",
+        (0, 0, 0, 0, 0),
+    ):
+        runtime.start()
+        try:
+            for _ in range(30):
+                if runtime.state.available:
+                    break
+                await asyncio.sleep(0)
+            assert runtime.state.available
+            assert runtime.state.battery_level == 88
+            assert runtime._session.ws_connect.await_count == 2
+        finally:
+            await runtime.stop()
+
+    failed_websocket.close.assert_awaited_once_with()
+    assert recovered_websocket.closed
 
 
 async def test_missing_initial_status_forces_reconnect() -> None:

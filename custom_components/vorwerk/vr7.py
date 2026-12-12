@@ -132,6 +132,10 @@ class VorwerkVr7MessageError(Exception):
     """Raised when a Companion message has an invalid structure."""
 
 
+class VorwerkVr7ChannelError(Exception):
+    """Raised when Phoenix reports a robot channel failure."""
+
+
 @dataclass(frozen=True, slots=True)
 class VorwerkVr7State:
     """Latest state received for one VR7."""
@@ -348,10 +352,16 @@ class VorwerkVr7Runtime:
                 continue
 
             if message.type == aiohttp.WSMsgType.TEXT:
-                parsed = self._decode_message(message.data)
+                try:
+                    parsed = self._decode_message(message.data)
+                except VorwerkVr7MessageError:
+                    continue
                 if self._is_channel_failure(parsed):
-                    raise VorwerkVr7MessageError
-                valid, _changed = self._process_message(parsed)
+                    raise VorwerkVr7ChannelError
+                try:
+                    valid, _changed = self._process_message(parsed)
+                except (KeyError, VorwerkVr7MessageError):
+                    continue
                 if valid:
                     self._connection_received_status = True
                     self._failed_operations.clear()
@@ -451,6 +461,10 @@ class VorwerkVr7Runtime:
         details = body.get("details", {})
         errors = body.get("errors", [])
         if not isinstance(details, dict) or not isinstance(errors, list):
+            raise VorwerkVr7MessageError
+        has_state = isinstance(state, str) and bool(state)
+        has_action = isinstance(action, str) and bool(action)
+        if not (has_state or has_action or errors):
             raise VorwerkVr7MessageError
 
         if errors:

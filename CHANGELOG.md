@@ -23,6 +23,9 @@ This project follows a simplified version of the guidelines from
 - Reconnected VR7 status channels after failed probes, required explicit device
   assignment for status events, kept paused status ahead of cleaning actions, and
   limited custom cleaning to vacuums that support starting a cleaning run.
+- Distinguished Phoenix acknowledgements from robot states and channel failures,
+  ignored unrelated or malformed status events, and kept empty responses from
+  changing availability or resetting the status watchdog.
 
 ### Thanks
 Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
