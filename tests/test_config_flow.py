@@ -28,6 +28,7 @@ from custom_components.vorwerk.const import (
     VORWERK_CLIENT_ID,
     VORWERK_DOMAIN,
     VORWERK_ROBOTS,
+    VORWERK_VR7_ROBOTS,
 )
 
 
@@ -124,13 +125,23 @@ async def test_successful_login_with_multiple_robots(hass: HomeAssistant) -> Non
             "endpoint": "https://two.invalid",
         },
     ]
+    vr7_robots = [
+        {
+            "id": "orbital-id",
+            "name": "Living room",
+            "serial": "VR7-1234",
+            "model": "VR7",
+            "firmware": "1.2.3",
+            "vendor": "Vorwerk",
+        }
+    ]
     with (
         patch(
             "custom_components.vorwerk.config_flow.VorwerkSession.send_email_otp"
         ),
         patch(
             "custom_components.vorwerk.config_flow.VorwerkConfigFlow._fetch_robots",
-            return_value=robots,
+            return_value=(robots, vr7_robots),
         ) as fetch_robots,
     ):
         code_form = await hass.config_entries.flow.async_init(
@@ -148,6 +159,7 @@ async def test_successful_login_with_multiple_robots(hass: HomeAssistant) -> Non
     assert result["data"] == {
         CONF_EMAIL: "owner@example.com",
         VORWERK_ROBOTS: robots,
+        VORWERK_VR7_ROBOTS: vr7_robots,
     }
     fetch_robots.assert_called_once_with("owner@example.com", "123456")
 
@@ -158,6 +170,7 @@ def test_fetch_robots_maps_cloud_response() -> None:
 
     flow = VorwerkConfigFlow()
     flow._session = MagicMock()
+    flow._session.id_token = "stored-only-for-vr7"
     flow._session.fetch_robot_list.return_value = [
         {
             "name": "Upstairs",
@@ -167,18 +180,26 @@ def test_fetch_robots_maps_cloud_response() -> None:
             "endpoint": "https://example.invalid",
         }
     ]
-    assert flow._fetch_robots("owner@example.com", "123456") == [
-        {
-            "name": "Upstairs",
-            "serial": "VR300-1234",
-            "secret": "secret",
-            "traits": ["maps"],
-            "endpoint": "https://example.invalid",
-        }
-    ]
+    with patch(
+        "custom_components.vorwerk.config_flow.VorwerkVr7DiscoveryClient.fetch_robot_list",
+        return_value=[],
+    ):
+        assert flow._fetch_robots("owner@example.com", "123456") == (
+            [
+                {
+                    "name": "Upstairs",
+                    "serial": "VR300-1234",
+                    "secret": "secret",
+                    "traits": ["maps"],
+                    "endpoint": "https://example.invalid",
+                }
+            ],
+            [],
+        )
     flow._session.fetch_token_passwordless.assert_called_once_with(
         "owner@example.com", "123456"
     )
+    assert flow._vr7_id_token is None
     flow._session.validate_token.assert_called_once_with()
     flow._session.fetch_robot_list.assert_called_once_with()
 
@@ -279,6 +300,10 @@ async def test_setup_multiple_robots_without_traits(hass: HomeAssistant) -> None
         patch.object(VorwerkSession, "fetch_token_passwordless", exchange_token),
         patch.object(VorwerkSession, "get", return_value=response) as get,
         patch(
+            "custom_components.vorwerk.config_flow.VorwerkVr7DiscoveryClient.fetch_robot_list",
+            return_value=[],
+        ),
+        patch(
             "custom_components.vorwerk._async_create_robots",
             new=AsyncMock(return_value=robots),
         ) as create_robots,
@@ -297,6 +322,7 @@ async def test_setup_multiple_robots_without_traits(hass: HomeAssistant) -> None
     entry = result["result"]
     assert entry.state is ConfigEntryState.LOADED
     assert [robot["traits"] for robot in entry.data[VORWERK_ROBOTS]] == [[], []]
+    assert entry.data[VORWERK_VR7_ROBOTS] == []
     assert len(entry.runtime_data.robots) == 2
     get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
     create_robots.assert_awaited_once_with(hass, entry.data[VORWERK_ROBOTS])
@@ -436,6 +462,10 @@ def test_token_and_robot_list_failures_are_logged_separately(
 
     with (
         caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk.config_flow"),
+        patch(
+            "custom_components.vorwerk.config_flow.VorwerkVr7DiscoveryClient.fetch_robot_list",
+            side_effect=HTTPError(response=MagicMock(status_code=503)),
+        ),
         pytest.raises(VorwerkRobotListError),
     ):
         flow._fetch_robots("owner@example.com", "123456")
@@ -484,6 +514,15 @@ async def test_login_failures_are_safe_and_recoverable(
             VorwerkSession, "get", return_value=response,
             side_effect=_http_neato_error(401) if phase == "list" else None,
         ) as get,
+        patch(
+            "custom_components.vorwerk.config_flow.VorwerkVr7DiscoveryClient.fetch_robot_list",
+            return_value=[],
+            side_effect=(
+                HTTPError(response=MagicMock(status_code=503))
+                if phase in ("list", "invalid_list", "invalid_json")
+                else None
+            ),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             VORWERK_DOMAIN, context={"source": SOURCE_USER},
@@ -523,8 +562,12 @@ def test_successful_login_logs_operations_without_token_metadata(
         caplog.at_level(logging.DEBUG, logger="custom_components.vorwerk"),
         patch.object(flow._session, "fetch_token_passwordless"),
         patch.object(flow._session, "get", return_value=response) as get,
+        patch(
+            "custom_components.vorwerk.config_flow.VorwerkVr7DiscoveryClient.fetch_robot_list",
+            return_value=[],
+        ),
     ):
-        assert flow._fetch_robots("private-email", "private-otp")[0]["traits"] == ["maps"]
+        assert flow._fetch_robots("private-email", "private-otp")[0][0]["traits"] == ["maps"]
     get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
     assert "Finished Vorwerk OTP token exchange" in caplog.text
     assert "Finished Vorwerk robot list validation" in caplog.text

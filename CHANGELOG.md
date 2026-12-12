@@ -7,10 +7,29 @@ This project follows a simplified version of the guidelines from
 
 ## [Unreleased]
 
+### Added
+- Added experimental VR7 device discovery through Vorwerk's Orbital API using
+  the existing MyKobold login.
+- Added read-only VR7 vacuum status and battery entities through independent
+  Companion WebSocket connections. VR7 control, maps, and zones are not included.
+
 ### Fixed
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.
+- Isolated VR7 connections by device, rejected mismatched and malformed status
+  messages, suppressed duplicate states after reconnects, and closed background
+  tasks during unload.
+- Reconnected VR7 status channels after failed probes, required explicit device
+  assignment for status events, kept paused status ahead of cleaning actions, and
+  limited custom cleaning to vacuums that support starting a cleaning run.
+- Distinguished Phoenix acknowledgements from robot states and channel failures,
+  ignored unrelated or malformed status events, and kept empty responses from
+  changing availability or resetting the status watchdog.
+
+### Thanks
+Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
+integration, for sharing the VR7 API work and offering to collaborate.
 
 ## [2026.12.1] - 2026-12-09
 

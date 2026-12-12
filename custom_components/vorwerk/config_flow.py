@@ -21,8 +21,11 @@ from .const import (
     VORWERK_ROBOT_SERIAL,
     VORWERK_ROBOT_TRAITS,
     VORWERK_ROBOTS,
+    VORWERK_VR7_ID_TOKEN,
+    VORWERK_VR7_ROBOTS,
 )
 from .diagnostics import timed_cloud_call
+from .vr7 import VorwerkVr7DiscoveryClient, VorwerkVr7RobotListResponseError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,6 +62,7 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
         """Initialize the config flow."""
         self._email: str | None = None
         self._session = VorwerkSession()
+        self._vr7_id_token: str | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -94,7 +98,7 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
         else:
             code = user_input[CONF_CODE].strip()
             try:
-                robots = await self.hass.async_add_executor_job(
+                robots, vr7_robots = await self.hass.async_add_executor_job(
                     self._fetch_robots,
                     self._email,
                     code,
@@ -106,9 +110,17 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
             except VorwerkRobotListResponseError:
                 errors["base"] = "invalid_robot_list"
             else:
+                entry_data: dict[str, Any] = {
+                    CONF_EMAIL: self._email,
+                    VORWERK_ROBOTS: robots,
+                    VORWERK_VR7_ROBOTS: vr7_robots,
+                }
+                id_token = self._vr7_id_token
+                if vr7_robots and isinstance(id_token, str) and id_token:
+                    entry_data[VORWERK_VR7_ID_TOKEN] = id_token
                 return self.async_create_entry(
                     title=self._email,
-                    data={CONF_EMAIL: self._email, VORWERK_ROBOTS: robots},
+                    data=entry_data,
                 )
 
         return self.async_show_form(
@@ -118,8 +130,10 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
             errors=errors,
         )
 
-    def _fetch_robots(self, email: str, code: str) -> list[dict[str, Any]]:
-        """Fetch robots available for the authenticated account."""
+    def _fetch_robots(
+        self, email: str, code: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        """Fetch Beehive and Orbital robots independently after one login."""
         try:
             timed_cloud_call(
                 _LOGGER,
@@ -136,12 +150,43 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
         except (RequestException, NeatoException, VorwerkTokenResponseError):
             raise VorwerkTokenExchangeError from None
 
+        beehive_robots: list[dict[str, Any]] = []
+        vr7_robots: list[dict[str, str]] = []
+        beehive_error: Exception | None = None
+        orbital_error: Exception | None = None
+
         try:
-            return self._session.fetch_robot_list()
-        except VorwerkRobotListResponseError:
-            raise
-        except (NeatoException, RequestException):
+            beehive_robots = self._session.fetch_robot_list()
+        except (
+            NeatoException,
+            RequestException,
+            VorwerkRobotListResponseError,
+        ) as err:
+            beehive_error = err
+
+        try:
+            vr7_robots = VorwerkVr7DiscoveryClient(
+                self._session.id_token
+            ).fetch_robot_list()
+        except (RequestException, VorwerkVr7RobotListResponseError) as err:
+            orbital_error = err
+
+        discovery_errors = tuple(
+            error for error in (beehive_error, orbital_error) if error is not None
+        )
+        if discovery_errors and not (beehive_robots or vr7_robots):
+            if any(
+                isinstance(
+                    error,
+                    (VorwerkRobotListResponseError, VorwerkVr7RobotListResponseError),
+                )
+                for error in discovery_errors
+            ):
+                raise VorwerkRobotListResponseError from None
             raise VorwerkRobotListError from None
+
+        self._vr7_id_token = self._session.id_token if vr7_robots else None
+        return beehive_robots, vr7_robots
 
     def _send_email_otp(self, email: str) -> None:
         """Request an OTP with safe diagnostics."""
@@ -167,6 +212,12 @@ class VorwerkSession(pybotvac.PasswordlessSession):
         id_token = self._token.get("id_token")
         if not isinstance(id_token, str) or not id_token:
             raise VorwerkTokenResponseError
+
+    @property
+    def id_token(self) -> str:
+        """Return the validated ID token for both cloud APIs."""
+        self.validate_token()
+        return self._token["id_token"]
 
     def fetch_robot_list(self) -> list[dict[str, Any]]:
         """Fetch and validate robots from the supported robot-list endpoint."""
