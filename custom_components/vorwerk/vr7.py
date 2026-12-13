@@ -39,6 +39,7 @@ ORBITAL_ROBOT_LIST_URL = "https://orbital.ksecosys.com/users/me/robots"
 ORBITAL_ACCEPT = "application/vnd.neato.orbital-http.v1+json"
 ORBITAL_TIMEOUT = 10
 COMPANION_RECONNECT_DELAYS = (1, 5, 30, 60, 300)
+COMPANION_HEARTBEAT_INTERVAL = 30
 COMPANION_STATUS_INTERVAL = 5 * 60
 COMPANION_STATUS_TIMEOUT = 30
 
@@ -328,11 +329,20 @@ class VorwerkVr7Runtime:
     async def _listen(self, websocket: aiohttp.ClientWebSocketResponse) -> None:
         """Receive states, probe inactive robots, and keep Phoenix alive."""
         join_ref = "1"
+        heartbeat_deadline = monotonic() + COMPANION_HEARTBEAT_INTERVAL
         status_deadline = monotonic() + COMPANION_STATUS_TIMEOUT
         status_request_pending = True
         while not self._stopping and not websocket.closed:
             now = monotonic()
-            receive_timeout = min(30, max(0, status_deadline - now))
+            if now >= heartbeat_deadline:
+                await websocket.send_json(
+                    [None, self._next_ref(), "phoenix", "heartbeat", {}]
+                )
+                heartbeat_deadline = now + COMPANION_HEARTBEAT_INTERVAL
+            receive_timeout = min(
+                max(0, heartbeat_deadline - now),
+                max(0, status_deadline - now),
+            )
             try:
                 message = await asyncio.wait_for(
                     websocket.receive(), timeout=receive_timeout
@@ -346,9 +356,6 @@ class VorwerkVr7Runtime:
                     status_request_pending = True
                     status_deadline = now + COMPANION_STATUS_TIMEOUT
                     continue
-                await websocket.send_json(
-                    [None, self._next_ref(), "phoenix", "heartbeat", {}]
-                )
                 continue
 
             if message.type == aiohttp.WSMsgType.TEXT:
@@ -392,11 +399,14 @@ class VorwerkVr7Runtime:
             return False
         if message[2] != f"robots:{self.robot_id}":
             return False
-        if message[3] in {"phx_error", "phx_close"}:
+        event = message[3]
+        if not isinstance(event, str):
+            return False
+        if event in {"phx_error", "phx_close"}:
             return True
         payload = message[4]
         return (
-            message[3] == "phx_reply"
+            event == "phx_reply"
             and isinstance(payload, dict)
             and payload.get("status") == "error"
         )
@@ -428,10 +438,13 @@ class VorwerkVr7Runtime:
                 raise VorwerkVr7MessageError
             event = message[3]
             payload = message[4]
-            if not isinstance(payload, dict):
+            if not isinstance(event, str) or not isinstance(payload, dict):
                 raise VorwerkVr7MessageError
             if event == "phx_reply":
-                body = payload.get("response", {}).get("body")
+                response = payload.get("response", {})
+                if not isinstance(response, dict):
+                    raise VorwerkVr7MessageError
+                body = response.get("body")
             elif event == "last_state":
                 body = payload.get("body")
             elif event == "state_changed":
@@ -461,6 +474,10 @@ class VorwerkVr7Runtime:
         details = body.get("details", {})
         errors = body.get("errors", [])
         if not isinstance(details, dict) or not isinstance(errors, list):
+            raise VorwerkVr7MessageError
+        if state is not None and not isinstance(state, str):
+            raise VorwerkVr7MessageError
+        if action is not None and not isinstance(action, str):
             raise VorwerkVr7MessageError
         has_state = isinstance(state, str) and bool(state)
         has_action = isinstance(action, str) and bool(action)

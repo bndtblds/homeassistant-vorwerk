@@ -26,6 +26,8 @@ This project follows a simplified version of the guidelines from
 - Distinguished Phoenix acknowledgements from robot states and channel failures,
   ignored unrelated or malformed status events, and kept empty responses from
   changing availability or resetting the status watchdog.
+- Kept Phoenix heartbeats independent from incoming status traffic and ignored
+  invalid nested response, event, state, and action types without reconnecting.
 
 ### Thanks
 Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant

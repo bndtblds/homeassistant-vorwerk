@@ -277,21 +277,19 @@ async def test_robot_channel_and_heartbeat_use_only_target_device() -> None:
     websocket.closed = False
     websocket.send_json = AsyncMock()
     websocket.receive = AsyncMock(
-        return_value=aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None)
+        side_effect=[
+            aiohttp.WSMessage(
+                aiohttp.WSMsgType.TEXT, _message("target-id"), None
+            ),
+            aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None),
+        ]
     )
 
     await runtime._join_robot_channel(websocket)
-    calls = 0
-
-    async def wait_for_once(awaitable, timeout):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            awaitable.close()
-            raise TimeoutError
-        return await awaitable
-
-    with patch("custom_components.vorwerk.vr7.asyncio.wait_for", wait_for_once):
+    with patch(
+        "custom_components.vorwerk.vr7.monotonic",
+        side_effect=[0, 0, 0, 0, 30],
+    ):
         await runtime._listen(websocket)
 
     assert websocket.send_json.await_args_list[0].args[0][2] == "robots:target-id"
@@ -303,6 +301,90 @@ async def test_robot_channel_and_heartbeat_use_only_target_device() -> None:
         "heartbeat",
         {},
     ]
+
+
+async def test_regular_status_messages_do_not_prevent_heartbeat() -> None:
+    """Send Phoenix heartbeats on schedule even while robot states keep arriving."""
+    runtime = _runtime()
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.send_json = AsyncMock()
+    websocket.receive = AsyncMock(
+        side_effect=[
+            *(
+                aiohttp.WSMessage(
+                    aiohttp.WSMsgType.TEXT,
+                    _message("robot-one", charge=charge),
+                    None,
+                )
+                for charge in (10, 20, 30, 40)
+            ),
+            aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None),
+        ]
+    )
+
+    with patch(
+        "custom_components.vorwerk.vr7.monotonic",
+        side_effect=[0, 0, 0, 0, 10, 10, 20, 20, 30, 30, 31],
+    ):
+        await runtime._listen(websocket)
+
+    heartbeat = websocket.send_json.await_args_list[0].args[0]
+    assert heartbeat[2:] == ["phoenix", "heartbeat", {}]
+    assert runtime.state.battery_level == 40
+
+
+async def test_nested_type_errors_are_ignored_without_reconnect() -> None:
+    """Ignore malformed nested fields between valid states on one connection."""
+    runtime = _runtime()
+    listener = MagicMock()
+    runtime.async_add_listener(listener)
+    messages = [
+        json.loads(_message("robot-one", charge=10)),
+        [
+            "1",
+            "4",
+            "robots:robot-one",
+            "phx_reply",
+            {"status": "ok", "response": []},
+        ],
+        ["1", "5", "robots:robot-one", [], {"body": {}}],
+        [
+            "1",
+            "6",
+            "robots:robot-one",
+            "last_state",
+            {"body": {"state": [], "action": "cleaning", "details": {}}},
+        ],
+        [
+            "1",
+            "7",
+            "robots:robot-one",
+            "last_state",
+            {"body": {"state": "busy", "action": {}, "details": {}}},
+        ],
+        json.loads(_message("robot-one", charge=20)),
+    ]
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.receive = AsyncMock(
+        side_effect=[
+            *(
+                aiohttp.WSMessage(
+                    aiohttp.WSMsgType.TEXT, json.dumps(message), None
+                )
+                for message in messages
+            ),
+            aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None),
+        ]
+    )
+
+    await runtime._listen(websocket)
+
+    assert runtime.state.available
+    assert runtime.state.battery_level == 20
+    assert runtime._connection_received_status
+    assert listener.call_count == 2
 
 
 @pytest.mark.parametrize(
