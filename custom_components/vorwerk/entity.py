@@ -9,6 +9,8 @@ from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from pybotvac.exceptions import NeatoRobotException
+from requests import Response
 
 from .const import ROBOT_API_TIMEOUT, VORWERK_DOMAIN
 from .coordinator import VorwerkDataUpdateCoordinator
@@ -60,10 +62,13 @@ class VorwerkEntity(CoordinatorEntity[VorwerkDataUpdateCoordinator]):
         started_at = monotonic()
         _LOGGER.debug("Starting Vorwerk command %s for %s", operation, robot_id)
         try:
-            await asyncio.wait_for(
+            response = await asyncio.wait_for(
                 self.hass.async_add_executor_job(command, *args),
                 timeout=ROBOT_API_TIMEOUT,
             )
+            # pybotvac accepts non-ok results and may retry before returning.
+            if isinstance(response, Response) and response.json()["result"] != "ok":
+                raise NeatoRobotException("Robot rejected command")
         except TimeoutError:
             _LOGGER.error("Vorwerk command %s timed out for %s", operation, robot_id)
             _LOGGER.debug(
