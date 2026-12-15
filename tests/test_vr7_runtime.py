@@ -722,6 +722,63 @@ class _WaitingWebSocket:
         self.closed = True
 
 
+@pytest.mark.parametrize("entity_class", [VorwerkVr7VacuumEntity, VorwerkVr7BatterySensor])
+async def test_vr7_push_entity_recovers_and_unsubscribes(entity_class) -> None:
+    """Update entities through WebSocket events without polling, even after recovery."""
+    runtime = _runtime()
+    entity = entity_class(runtime)
+    assert not entity.should_poll
+    changed = asyncio.Event()
+    entity.async_write_ha_state = MagicMock(side_effect=changed.set)
+    first = _WaitingWebSocket(_message("robot-one", charge=73))
+    second = _WaitingWebSocket(_message("robot-one", charge=44, action="docking"))
+    recovery_message = second._messages.get_nowait()
+    runtime._fetch_websocket_bearer = AsyncMock(return_value="Bearer safe")
+    runtime._session.ws_connect = AsyncMock(side_effect=[first, second])
+
+    await entity.async_added_to_hass()
+    with patch("custom_components.vorwerk.vr7.COMPANION_RECONNECT_DELAYS", (0,)):
+        runtime.start()
+        try:
+            await asyncio.wait_for(changed.wait(), timeout=1)
+            changed.clear()
+            assert entity.available
+            if isinstance(entity, VorwerkVr7VacuumEntity):
+                assert entity.activity is VacuumActivity.CLEANING
+                assert entity.extra_state_attributes == {ATTR_STATUS: "Cleaning"}
+            else:
+                assert entity.native_value == 73
+
+            first._messages.put_nowait(
+                aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None)
+            )
+            await asyncio.wait_for(changed.wait(), timeout=1)
+            changed.clear()
+            assert not entity.available
+
+            second._messages.put_nowait(recovery_message)
+            await asyncio.wait_for(changed.wait(), timeout=1)
+            assert entity.available
+            assert runtime._session.ws_connect.await_count == 2
+            assert first.closed
+            if isinstance(entity, VorwerkVr7VacuumEntity):
+                assert entity.activity is VacuumActivity.RETURNING
+                assert entity.extra_state_attributes == {ATTR_STATUS: "Returning"}
+            else:
+                assert entity.native_value == 44
+            assert entity.async_write_ha_state.call_count == 3
+        finally:
+            await entity.async_will_remove_from_hass()
+            await runtime.stop()
+
+    assert second.closed
+    assert runtime._task is None
+    assert not runtime._listeners
+    entity.async_write_ha_state.reset_mock()
+    runtime.process_message(_message("robot-one", charge=90))
+    entity.async_write_ha_state.assert_not_called()
+
+
 async def test_auth_failure_recovers_without_reload(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

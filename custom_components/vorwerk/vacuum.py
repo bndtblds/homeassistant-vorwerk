@@ -44,6 +44,7 @@ class VorwerkVr7VacuumEntity(StateVacuumEntity):
     """Read-only VR7 status received through Companion."""
 
     _attr_has_entity_name = True
+    _attr_should_poll = False
     _attr_icon = "mdi:robot-vacuum"
     _attr_name = None
     _attr_supported_features = VacuumEntityFeature.STATE

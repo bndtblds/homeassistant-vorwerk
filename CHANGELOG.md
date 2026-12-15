@@ -14,6 +14,8 @@ This project follows a simplified version of the guidelines from
   Companion WebSocket connections. VR7 control, maps, and zones are not included.
 
 ### Fixed
+- Disabled unnecessary polling for VR7 vacuum and battery entities; status,
+  battery, and availability continue to update through Companion WebSocket events.
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.

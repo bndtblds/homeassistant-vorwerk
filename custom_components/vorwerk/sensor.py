@@ -36,6 +36,7 @@ class VorwerkVr7BatterySensor(SensorEntity):
     """VR7 battery level received through Companion."""
 
     _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_should_poll = False
     _attr_has_entity_name = True
     _attr_translation_key = "battery"
     _attr_native_unit_of_measurement = PERCENTAGE
