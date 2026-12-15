@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -85,6 +86,42 @@ async def test_current_schedule_entry_is_preserved(
     assert preserved.id == current.id
     assert preserved.unique_id == "VR300-1234_schedule"
     assert preserved.name == "My timetable"
+
+
+@pytest.mark.parametrize("unique_id", ["VR300-1234", "VR300-1234_schedule"])
+@pytest.mark.parametrize("case", ["custom", "registered", "state_only"])
+async def test_preserve_schedule_id_during_migration(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    robot: MagicMock,
+    unique_id: str,
+    case: str,
+) -> None:
+    """Keep custom IDs and avoid renaming into another entity's ID on reload."""
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    entry = create_entry(registry, config_entry, "switch", unique_id)
+    if case == "registered":
+        other = registry.async_get_or_create(
+            "switch", "other", "unrelated", suggested_object_id="upstairs_schedule"
+        )
+    elif case == "state_only":
+        hass.states.async_set("switch.upstairs_schedule", "on")
+    else:
+        entry = registry.async_update_entity(
+            entry.entity_id, new_entity_id="switch.my_cleaning_timer"
+        )
+
+    for _ in range(2):
+        await _async_migrate_schedule_switch_entities(hass, config_entry, [robot])
+        preserved = registry.async_get(entry.entity_id)
+        assert preserved is not None
+        assert preserved.id == entry.id
+        assert preserved.unique_id == "VR300-1234_schedule"
+        if case == "registered":
+            assert registry.async_get(other.entity_id) == other
+        elif case == "state_only":
+            assert hass.states.is_state("switch.upstairs_schedule", "on")
 
 
 async def test_legacy_duplicate_is_removed(
