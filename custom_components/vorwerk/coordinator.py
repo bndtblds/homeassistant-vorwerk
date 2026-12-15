@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from . import VorwerkRobotState
 
 _LOGGER = logging.getLogger(__name__)
+_DATA_UPDATE_FUTURES = "vorwerk_robot_update_futures"
 
 
 class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
@@ -38,11 +39,27 @@ class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
             config_entry=config_entry,
         )
         self.robot_state = robot_state
-        self._update_future: asyncio.Future[None] | None = None
+        self._serial = robot_state.robot.serial
+        self._update_futures: dict[str, asyncio.Future[None]] = hass.data.setdefault(
+            _DATA_UPDATE_FUTURES, {}
+        )
+
+    @property
+    def _update_future(self) -> asyncio.Future[None] | None:
+        """Return the outstanding update for this robot."""
+        return self._update_futures.get(self._serial)
+
+    @_update_future.setter
+    def _update_future(self, future: asyncio.Future[None] | None) -> None:
+        if future is None:
+            self._update_futures.pop(self._serial, None)
+        else:
+            self._update_futures[self._serial] = future
 
     async def _async_update_data(self) -> VorwerkRobotState:
         """Fetch the latest robot data."""
-        if self._update_future is not None and not self._update_future.done():
+        previous = self._update_future
+        if previous is not None and not previous.done():
             raise UpdateFailed(
                 f"Previous update for Vorwerk {robot_log_id(self.robot_state.robot)} "
                 "is still running"
