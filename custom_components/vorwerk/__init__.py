@@ -49,7 +49,7 @@ from .const import (
     VORWERK_ROBOTS,
 )
 from .coordinator import VorwerkDataUpdateCoordinator
-from .diagnostics import exception_summary, robot_log_id, timed_robot_call
+from .diagnostics import call_pybotvac, exception_summary, robot_log_id, timed_robot_call
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -300,7 +300,7 @@ async def _async_create_robots(
     try:
         return await asyncio.gather(
             *(
-                hass.async_add_executor_job(create_robot, robot_config)
+                hass.async_add_executor_job(call_pybotvac, create_robot, robot_config)
                 for robot_config in robot_configs
             )
         )
