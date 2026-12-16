@@ -270,7 +270,7 @@ async def _async_create_robots(
 ) -> list[Robot]:
     """Create Robot objects for all configured robots."""
 
-    def create_robot(config: dict[str, Any]) -> Robot:
+    def create_robot(config: dict[str, Any]) -> Robot | None:
         robot = Robot.__new__(Robot)
         robot._vorwerk_compatibility_pending = True
         try:
@@ -283,7 +283,8 @@ async def _async_create_robots(
                 endpoint=config.get(VORWERK_ROBOT_ENDPOINT, DEFAULT_ENDPOINT),
             )
         except NeatoUnsupportedDevice:
-            raise
+            _LOGGER.warning("Skipping unsupported Vorwerk %s", robot_log_id(robot))
+            return None
         except (NeatoRobotException, RequestException) as err:
             # pybotvac initializes the robot connection details before its
             # initial state request. Keep the object so its coordinator can
@@ -298,7 +299,7 @@ async def _async_create_robots(
         return robot
 
     try:
-        return await asyncio.gather(
+        results = await asyncio.gather(
             *(
                 hass.async_add_executor_job(call_pybotvac, create_robot, robot_config)
                 for robot_config in robot_configs
@@ -308,6 +309,11 @@ async def _async_create_robots(
         raise ConfigEntryNotReady(
             f"Unable to connect to Vorwerk robots ({exception_summary(err)})"
         ) from None
+
+    robots = [robot for robot in results if robot is not None]
+    if robot_configs and not robots:
+        raise ConfigEntryNotReady("No supported Vorwerk robots found")
+    return robots
 
 
 class VorwerkRobotState:

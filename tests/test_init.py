@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from pybotvac.exceptions import NeatoException, NeatoRobotException
+from pybotvac.robot import Robot
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from requests import Timeout
 
@@ -122,6 +123,42 @@ async def test_robot_initialization_failure_is_isolated(
         robots = await _async_create_robots(hass, robot_configs)
 
     assert [robot.serial for robot in robots] == ["VR300-1234", "VR300-5678"]
+
+
+async def test_unsupported_robot_is_skipped(
+    hass: HomeAssistant, config_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep compatible robots in account order without exposing the skipped serial."""
+    config = config_entry.data[VORWERK_ROBOTS][0]
+    configs = [
+        dict(config, serial=serial) for serial in ("first", "private-serial", "last")
+    ]
+
+    def get_state(robot: Robot) -> MagicMock:
+        version = "unsupported" if robot.serial == "private-serial" else "basic-3"
+        response = MagicMock()
+        response.json.return_value = {"availableServices": {"houseCleaning": version}}
+        return response
+
+    with patch("pybotvac.robot.Robot.get_robot_state", new=get_state):
+        robots = await _async_create_robots(hass, configs)
+
+    assert [robot.serial for robot in robots] == ["first", "last"]
+    assert "Skipping unsupported" in caplog.text
+    assert "private-serial" not in caplog.text
+
+
+async def test_only_unsupported_robots_defer_setup(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Do not load a nonempty account with no usable robots."""
+    response = MagicMock()
+    response.json.return_value = {"availableServices": {}}
+    with (
+        patch("pybotvac.robot.Robot.get_robot_state", return_value=response),
+        pytest.raises(ConfigEntryNotReady),
+    ):
+        await _async_create_robots(hass, config_entry.data[VORWERK_ROBOTS])
 
 
 async def test_robot_initialization_timeout_is_isolated(
