@@ -8,6 +8,7 @@ This project follows a simplified version of the guidelines from
 ## [Unreleased]
 
 ### Fixed
+- Keep supported robots available when another robot is unsupported.
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.
