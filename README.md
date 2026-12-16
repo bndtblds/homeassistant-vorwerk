@@ -4,8 +4,6 @@
 
 Control Vorwerk Kobold VR200 and VR300 robot vacuums from Home Assistant through the Vorwerk cloud account used by the MyKobold app.
 
-The latest release, `2026.12.1`, supports VR200/VR300. Independent recovery when one robot is offline is available on `main` but has not been released yet. Experimental VR7 support is being developed separately in [PR #27](https://github.com/bndtblds/homeassistant-vorwerk/pull/27).
-
 ## Requirements
 
 - Home Assistant 2026.2.0 or newer
@@ -27,7 +25,7 @@ The integration is included in the default HACS store and does not need to be ad
 6. Enter the email address used by the MyKobold app.
 7. Enter the one-time code sent by Vorwerk.
 
-The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account.
+The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account. Robots are updated independently: reachable robots continue to work if another robot is offline. Unavailable robots are retried automatically and recover without reloading the integration.
 
 ## Entities
 
