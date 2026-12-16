@@ -15,8 +15,68 @@ from requests import HTTPError, RequestException, Timeout
 
 from custom_components.vorwerk import VorwerkRobotState, _async_create_robots
 from custom_components.vorwerk.coordinator import VorwerkDataUpdateCoordinator
-from custom_components.vorwerk.diagnostics import robot_log_id
+from custom_components.vorwerk.diagnostics import robot_log_id, timed_cloud_call
 from custom_components.vorwerk.vacuum import VorwerkVacuumEntity
+
+
+async def test_invalid_robot_response_is_private(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Exercise pybotvac's actual validation warning during construction."""
+    config = config_entry.data["robots"][0]
+    response = MagicMock()
+    response.json.return_value = {
+        "availableServices": {"houseCleaning": "basic-3"},
+        "data": {"token": "private-response"},
+    }
+    with (
+        caplog.at_level(logging.WARNING, logger="pybotvac.robot"),
+        patch("pybotvac.robot.requests.post", return_value=response),
+    ):
+        robots = await _async_create_robots(hass, [config])
+
+    assert robots[0].serial == config["serial"]
+    assert config["serial"] not in caplog.text
+    assert "private-response" not in caplog.text
+
+
+async def test_command_logs_are_private_in_executor(
+    hass: HomeAssistant, coordinator: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Guard the blocking command even when no state refresh follows."""
+    entity = VorwerkVacuumEntity(coordinator)
+    entity.hass = hass
+
+    def command() -> None:
+        logging.getLogger("pybotvac.robot").warning("private-command-response")
+
+    await entity._async_call_robot_command(command, refresh=False)
+    assert "private-command-response" not in caplog.text
+
+
+def test_library_log_guard_is_scoped_to_cloud_call(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Keep other users of the same loggers unaffected, even after an error."""
+    account = logging.getLogger("pybotvac.account")
+    robot = logging.getLogger("pybotvac.robot")
+
+    def fail() -> None:
+        account.warning("private-token %s", "private-email")
+        robot.warning("private-serial")
+        raise Timeout("private-url")
+
+    with pytest.raises(Timeout):
+        timed_cloud_call(logging.getLogger(__name__), "fetch", fail)
+    account.warning("unrelated account")
+    robot.warning("unrelated robot")
+
+    assert "private-" not in caplog.text
+    assert "unrelated account" in caplog.text
+    assert "unrelated robot" in caplog.text
+    assert "fetch failed (Timeout)" in caplog.text
 
 
 @pytest.mark.parametrize(
