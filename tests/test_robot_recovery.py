@@ -113,6 +113,42 @@ async def test_real_robot_recovers_and_accepts_command(
     ]
 
 
+@pytest.mark.parametrize(
+    ("command", "result"),
+    [("pause_cleaning", "command_rejected"), ("enable_schedule", "ko")],
+)
+async def test_rejected_command_raises_service_error(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    command: str,
+    result: str,
+) -> None:
+    """A schema-valid rejection must not be reported as a completed command."""
+    payload = robot_state_payload()
+    payload["result"] = result
+    payload["data"] = {"message": "private-response"}
+    responses = [api_response(robot_state_payload()), api_response(payload)]
+    with patch("pybotvac.robot.requests.post", side_effect=responses) as post:
+        (robot,) = await _async_create_robots(hass, config_entry.data[VORWERK_ROBOTS])
+        coordinator = VorwerkDataUpdateCoordinator(
+            hass, config_entry=config_entry, robot_state=VorwerkRobotState(robot)
+        )
+        entity = VorwerkVacuumEntity(coordinator)
+        entity.hass = hass
+        with (
+            patch.object(coordinator, "async_request_refresh") as refresh,
+            pytest.raises(HomeAssistantError) as error,
+        ):
+            await entity._async_call_robot_command(getattr(robot, command))
+
+    assert error.value.translation_key == "command_failed"
+    assert post.call_count == 2
+    refresh.assert_not_called()
+    assert "Finished Vorwerk command" not in caplog.text
+    assert "private-response" not in caplog.text
+
+
 @pytest.mark.parametrize("service_version", [None, "unsupported-1"])
 async def test_real_robot_recovery_rejects_unsupported_service(
     hass: HomeAssistant,

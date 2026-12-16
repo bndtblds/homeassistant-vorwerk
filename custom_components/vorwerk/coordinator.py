@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -19,6 +19,24 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _DATA_UPDATE_FUTURES = "vorwerk_robot_update_futures"
+
+
+def robot_job_futures(hass: HomeAssistant) -> dict[str, asyncio.Future[Any]]:
+    """Share status-related executor jobs across config entry reloads."""
+    return hass.data.setdefault(_DATA_UPDATE_FUTURES, {})
+
+
+def clear_robot_job(
+    jobs: dict[str, asyncio.Future[Any]],
+    serial: str,
+    future: asyncio.Future[Any],
+) -> None:
+    """Remove the finished job without removing a newer one."""
+    if jobs.get(serial) is future:
+        jobs.pop(serial, None)
+    if not future.cancelled():
+        future.exception()
+
 
 
 class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
@@ -40,9 +58,7 @@ class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
         )
         self.robot_state = robot_state
         self._serial = robot_state.robot.serial
-        self._update_futures: dict[str, asyncio.Future[None]] = hass.data.setdefault(
-            _DATA_UPDATE_FUTURES, {}
-        )
+        self._update_futures = robot_job_futures(hass)
 
     @property
     def _update_future(self) -> asyncio.Future[None] | None:
@@ -90,10 +106,4 @@ class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
 
     def _async_clear_update_future(self, future: asyncio.Future[None]) -> None:
         """Clear finished update jobs and consume delayed executor exceptions."""
-        if self._update_future is future:
-            self._update_future = None
-
-        if future.cancelled():
-            return
-
-        future.exception()
+        clear_robot_job(self._update_futures, self._serial, future)

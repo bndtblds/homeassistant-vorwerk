@@ -10,6 +10,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from pybotvac.exceptions import NeatoException, NeatoRobotException
+from pybotvac.robot import Robot
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from requests import Timeout
 
@@ -123,6 +124,42 @@ async def test_robot_initialization_failure_is_isolated(
         robots = await _async_create_robots(hass, robot_configs)
 
     assert [robot.serial for robot in robots] == ["VR300-1234", "VR300-5678"]
+
+
+async def test_unsupported_robot_is_skipped(
+    hass: HomeAssistant, config_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep compatible robots in account order without exposing the skipped serial."""
+    config = config_entry.data[VORWERK_ROBOTS][0]
+    configs = [
+        dict(config, serial=serial) for serial in ("first", "private-serial", "last")
+    ]
+
+    def get_state(robot: Robot) -> MagicMock:
+        version = "unsupported" if robot.serial == "private-serial" else "basic-3"
+        response = MagicMock()
+        response.json.return_value = {"availableServices": {"houseCleaning": version}}
+        return response
+
+    with patch("pybotvac.robot.Robot.get_robot_state", new=get_state):
+        robots = await _async_create_robots(hass, configs)
+
+    assert [robot.serial for robot in robots] == ["first", "last"]
+    assert "Skipping unsupported" in caplog.text
+    assert "private-serial" not in caplog.text
+
+
+async def test_only_unsupported_robots_defer_setup(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Do not load a nonempty account with no usable robots."""
+    response = MagicMock()
+    response.json.return_value = {"availableServices": {}}
+    with (
+        patch("pybotvac.robot.Robot.get_robot_state", return_value=response),
+        pytest.raises(ConfigEntryNotReady),
+    ):
+        await _async_create_robots(hass, config_entry.data[VORWERK_ROBOTS])
 
 
 async def test_robot_initialization_timeout_is_isolated(
@@ -283,4 +320,66 @@ async def test_reload_does_not_overlap_an_unfinished_robot_update(
         await replacement.async_refresh()
         assert replacement.last_update_success
         assert same_robot_starts.is_set()
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_reload_defers_real_robot_constructor_status_request(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Do not send a real constructor's status request over a pending poll."""
+    config_entry.add_to_hass(hass)
+    release = threading.Event()
+    poll_started = threading.Event()
+    state_requests = 0
+    future = None
+
+    def post(*_args, **kwargs):
+        nonlocal state_requests
+        response = MagicMock()
+        command = kwargs["json"]["cmd"]
+        if command == "getRobotState":
+            state_requests += 1
+            if state_requests == 2:
+                poll_started.set()
+                assert release.wait(timeout=5)
+            response.json.return_value = {
+                "result": "ok",
+                "state": 1,
+                "availableServices": {"houseCleaning": "basic-4"},
+            }
+        else:
+            assert command == "getGeneralInfo"
+            response.json.return_value = {"result": "ok", "data": {"model": "VR300"}}
+        return response
+
+    with (
+        patch("pybotvac.robot.requests.post", side_effect=post),
+        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
+        patch.object(hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)),
+        patch("custom_components.vorwerk.coordinator.ROBOT_API_TIMEOUT", 0.2),
+    ):
+        try:
+            assert await hass.config_entries.async_setup(config_entry.entry_id)
+            previous = config_entry.runtime_data.robots[0]
+            assert poll_started.is_set()
+            future = previous.coordinator._update_future
+            assert future is not None and not future.done()
+            assert state_requests == 2
+
+            assert await hass.config_entries.async_unload(config_entry.entry_id)
+            assert await hass.config_entries.async_setup(config_entry.entry_id)
+            replacement = config_entry.runtime_data.robots[0]
+            assert isinstance(replacement.state.robot, Robot)
+            assert replacement.state.robot is not previous.state.robot
+            assert state_requests == 2
+            assert replacement.state.compatibility_pending
+        finally:
+            release.set()
+            if future is not None:
+                await asyncio.wait_for(asyncio.shield(future), timeout=2)
+
+        await replacement.coordinator.async_refresh()
+        assert replacement.coordinator.last_update_success
+        assert not replacement.state.compatibility_pending
+        assert state_requests == 3
         assert await hass.config_entries.async_unload(config_entry.entry_id)
