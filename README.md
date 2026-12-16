@@ -4,6 +4,8 @@
 
 Control Vorwerk Kobold VR200 and VR300 robot vacuums from Home Assistant through the Vorwerk cloud account used by the MyKobold app.
 
+The latest release, `2026.12.1`, supports VR200/VR300. Independent recovery when one robot is offline is available on `main` but has not been released yet. Experimental VR7 support is being developed separately in [PR #27](https://github.com/bndtblds/homeassistant-vorwerk/pull/27).
+
 ## Requirements
 
 - Home Assistant 2026.2.0 or newer
@@ -17,18 +19,15 @@ Local-only control is not supported.
 
 The integration is included in the default HACS store and does not need to be added as a custom repository.
 
-> [!IMPORTANT]
-> HACS can show two integrations named **Vorwerk Kobold**. Select the entry described as **Home Assistant cloud integration for Vorwerk Kobold VR200 and VR300 vacuums (domain: vorwerk)**.
-
 1. Open **HACS → Integrations**.
-2. Search for **Vorwerk Kobold** and select the entry whose description explicitly mentions **VR200 and VR300**.
+2. Search for **Vorwerk Kobold**. If two entries appear, select the one described as **Home Assistant cloud integration for Vorwerk Kobold VR200 and VR300 vacuums (domain: vorwerk)**.
 3. Select **Download** and restart Home Assistant.
 4. Open **Settings → Devices & services → Add integration**.
 5. Search for **Vorwerk Kobold**.
 6. Enter the email address used by the MyKobold app.
 7. Enter the one-time code sent by Vorwerk.
 
-The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account. Robots are updated independently: reachable robots continue to work if another robot is offline. Unavailable robots are retried automatically and recover without reloading the integration.
+The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account.
 
 ## Entities
 
@@ -97,7 +96,7 @@ Verify that the map and named zone exist in the MyKobold app, use `category: 4`,
 
 ### Old entity names remain after an update
 
-Home Assistant preserves entity registry customizations. Rename the entities on the device page, or remove and add the integration again to recreate the current default names.
+Home Assistant preserves customized names. Change the display name in the entity settings on the device page. Keep the entity ID unchanged to preserve references in automations, scripts, and dashboards. Reinstalling or removing the integration is not needed.
 
 ## Limitations
 
@@ -109,7 +108,9 @@ Home Assistant preserves entity registry customizations. Rename the entities on 
 
 Install updates through HACS and restart Home Assistant when requested. See the [changelog](./CHANGELOG.md) before updating.
 
-Before opening a [GitHub issue](https://github.com/bndtblds/homeassistant-vorwerk/issues), search existing reports and include the robot model, Home Assistant version, integration version, relevant logs, and the action that failed. Never publish account credentials, one-time codes, or robot secrets.
+Before opening a [GitHub issue](https://github.com/bndtblds/homeassistant-vorwerk/issues), search existing reports and include the robot model, Home Assistant version, integration version, relevant logs, and the action that failed.
+
+Before publishing logs, remove email addresses, passwords, one-time codes, access tokens, robot secrets, serial numbers, device IDs, and personal device or room names. Check URLs and response contents too, including messages from `pybotvac`. Logs are not guaranteed to be anonymous.
 
 ## Credits and license
 
