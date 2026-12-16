@@ -8,6 +8,7 @@ This project follows a simplified version of the guidelines from
 ## [Unreleased]
 
 ### Fixed
+- Preserve custom schedule switch IDs and avoid conflicts during migration.
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.

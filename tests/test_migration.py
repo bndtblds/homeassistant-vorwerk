@@ -124,6 +124,40 @@ async def test_preserve_schedule_id_during_migration(
             assert hass.states.is_state("switch.upstairs_schedule", "on")
 
 
+@pytest.mark.parametrize("case", ["default", "custom_id", "custom_settings"])
+async def test_custom_legacy_schedule_with_current_entry(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    robot: MagicMock,
+    case: str,
+) -> None:
+    """Keep a custom legacy ID when a current entry also exists."""
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    legacy = create_entry(registry, config_entry, "switch", robot.serial)
+    legacy = registry.async_update_entity(
+        legacy.entity_id, new_entity_id="switch.clean_after_lunch"
+    )
+    current = create_entry(registry, config_entry, "switch", f"{robot.serial}_schedule")
+    current_id = "switch.my_timer" if case == "custom_id" else "switch.upstairs_schedule"
+    current = registry.async_update_entity(current.entity_id, new_entity_id=current_id)
+    if case == "custom_settings":
+        current = registry.async_update_entity(
+            current_id, name="Weekday timer", area_id="custom-area"
+        )
+
+    for _ in range(2):
+        await _async_migrate_schedule_switch_entities(hass, config_entry, [robot])
+        preserved = registry.async_get(legacy.entity_id)
+        assert preserved is not None
+        assert preserved.id == legacy.id
+        if case == "default":
+            assert preserved.unique_id == f"{robot.serial}_schedule"
+            assert registry.async_get(current_id) is None
+        else:
+            assert registry.async_get(current_id) == current
+
+
 async def test_legacy_duplicate_is_removed(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

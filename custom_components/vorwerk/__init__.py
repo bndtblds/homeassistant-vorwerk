@@ -172,6 +172,31 @@ async def _async_migrate_schedule_switch_entities(
 
         legacy_entry = entries_by_unique_id.get(legacy_unique_id)
         current_entry = entries_by_unique_id.get(current_unique_id)
+        default_id = f"switch.{slugify(robot.name)}"
+        if (
+            legacy_entry is not None
+            and current_entry is not None
+            and legacy_entry.entity_id != default_id
+        ):
+            # Prefer the customized legacy ID over a generated replacement.
+            # Avoid discarding a current entry with its own customizations.
+            if (
+                current_entry.entity_id not in {default_id, f"{default_id}_schedule"}
+                or current_entry.name is not None
+                or current_entry.area_id is not None
+                or current_entry.icon is not None
+                or current_entry.device_class is not None
+                or current_entry.disabled
+                or current_entry.hidden
+                # Newer HA versions include a computed name sentinel by default.
+                or any(isinstance(alias, str) for alias in current_entry.aliases)
+                or current_entry.labels
+                or current_entry.categories
+                or current_entry.options
+            ):
+                continue
+            entity_registry.async_remove(current_entry.entity_id)
+            current_entry = None
 
         entry_to_keep = current_entry or legacy_entry
         if entry_to_keep is None:
@@ -182,7 +207,6 @@ async def _async_migrate_schedule_switch_entities(
             update_data["new_unique_id"] = current_unique_id
 
         entity_id = entry_to_keep.entity_id
-        default_id = f"switch.{slugify(robot.name)}"
         # HA can assign the second ID when both versions were registered.
         duplicate_default = (
             legacy_entry is not None
