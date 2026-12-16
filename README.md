@@ -4,8 +4,6 @@
 
 Connect Vorwerk Kobold VR200, VR300, and VR7 robot vacuums to Home Assistant through the Vorwerk cloud account used by the MyKobold app. VR7 support currently provides status and battery information.
 
-This README describes the experimental `feature/vr7-support` branch in [PR #27](https://github.com/bndtblds/homeassistant-vorwerk/pull/27). VR7 support is not included in the latest release, `2026.12.1`.
-
 ## Requirements
 
 - Home Assistant 2026.2.0 or newer
@@ -29,18 +27,16 @@ The integration is included in the default HACS store and does not need to be ad
 
 The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account. Robots are updated independently: reachable robots continue to work if another robot is offline. Unavailable robots are retried automatically and recover without reloading the integration.
 
-If you used the earlier discovery-only test build, update the integration files, restart Home Assistant, then remove the integration under **Settings → Devices & services** and add it again to enable VR7 entities. This is also needed to discover a newly added VR7 during this test phase. Note your entity IDs before removing the integration and check affected automations, scripts, and dashboards afterward. Existing installations without a VR7 do not need another login.
-
 ## Features
 
 | Feature | VR200 / VR300 | VR7 |
 | --- | --- | --- |
 | Vacuum status and availability | Yes | Yes, read-only |
 | Battery sensor | Charge in percent | Charge in percent |
-| Start/resume, pause, stop, return to base | Yes | Not yet |
-| Locate and spot cleaning | Yes | Not yet |
-| Custom cleaning and named zones | Yes, see below | Not yet |
-| Schedule switch | Enable or disable the robot's schedule | Not yet |
+| Start/resume, pause, stop, return to base | Yes | No |
+| Locate and spot cleaning | Yes | No |
+| Custom cleaning and named zones | Yes, see below | No |
+| Schedule switch | Enable or disable the robot's schedule | No |
 | Map images | No | No |
 
 VR200/VR300 status is polled once per minute. VR7 status, battery, and availability update through Companion WebSocket events; its entities are not polled by Home Assistant. The connection also uses regular status checks and reconnects automatically after temporary failures.
