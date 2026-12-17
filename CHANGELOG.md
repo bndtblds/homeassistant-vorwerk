@@ -14,6 +14,8 @@ This project follows a simplified version of the guidelines from
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.
+- Prevent overlapping status requests for the same robot after a configuration
+  reload, including the request made when the replacement robot is initialized.
 
 ## [2026.12.1] - 2026-12-09
 
