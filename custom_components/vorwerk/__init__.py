@@ -53,7 +53,7 @@ from .coordinator import (
     clear_robot_job,
     robot_job_futures,
 )
-from .diagnostics import exception_summary, robot_log_id, timed_robot_call
+from .diagnostics import call_pybotvac, exception_summary, robot_log_id, timed_robot_call
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -330,9 +330,13 @@ async def _async_create_robots(
         if previous is not None and not previous.done():
             # The replacement keeps its new configuration but must not make
             # a status request until the previous executor job finishes.
-            return await hass.async_add_executor_job(create_robot, config, True)
+            return await hass.async_add_executor_job(
+                call_pybotvac, create_robot, config, True
+            )
 
-        future = hass.async_add_executor_job(create_robot, config, False)
+        future = hass.async_add_executor_job(
+            call_pybotvac, create_robot, config, False
+        )
         jobs[serial] = future
         future.add_done_callback(lambda done: clear_robot_job(jobs, serial, done))
         return await asyncio.shield(future)

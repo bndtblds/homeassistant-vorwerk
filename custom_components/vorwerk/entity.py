@@ -14,7 +14,7 @@ from requests import Response
 
 from .const import ROBOT_API_TIMEOUT, VORWERK_DOMAIN
 from .coordinator import VorwerkDataUpdateCoordinator
-from .diagnostics import exception_summary, robot_log_id
+from .diagnostics import call_pybotvac, exception_summary, robot_log_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ class VorwerkEntity(CoordinatorEntity[VorwerkDataUpdateCoordinator]):
         _LOGGER.debug("Starting Vorwerk command %s for %s", operation, robot_id)
         try:
             response = await asyncio.wait_for(
-                self.hass.async_add_executor_job(command, *args),
+                self.hass.async_add_executor_job(call_pybotvac, command, *args),
                 timeout=ROBOT_API_TIMEOUT,
             )
             # pybotvac accepts non-ok results and may retry before returning.

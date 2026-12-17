@@ -8,6 +8,7 @@ This project follows a simplified version of the guidelines from
 ## [Unreleased]
 
 ### Fixed
+- Prevented pybotvac from logging private robot and account data during Vorwerk calls.
 - Report rejected robot commands as Home Assistant service errors.
 - Keep supported robots available when another robot is unsupported.
 - Isolated robot initialization and polling failures so one unavailable robot no

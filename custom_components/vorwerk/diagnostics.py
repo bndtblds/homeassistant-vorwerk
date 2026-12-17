@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from hashlib import sha256
 from time import monotonic
 from typing import Any, TypeVar
@@ -10,6 +11,27 @@ from typing import Any, TypeVar
 from pybotvac.robot import Robot
 
 _T = TypeVar("_T")
+_IN_VORWERK_CALL = ContextVar("in_vorwerk_call", default=False)
+
+
+def _allow_library_log(record: logging.LogRecord) -> bool:
+    """Keep pybotvac logging intact outside Vorwerk calls."""
+    return not _IN_VORWERK_CALL.get()
+
+
+# Ancestor logger filters do not apply to propagated records. These are the
+# two loggers in pybotvac 0.0.29 that can emit credentials or response bodies.
+for _name in ("pybotvac.robot", "pybotvac.account"):
+    logging.getLogger(_name).addFilter(_allow_library_log)
+
+
+def call_pybotvac(call: Callable[..., _T], *args: Any) -> _T:
+    """Suppress raw library logs only in the worker executing this call."""
+    token = _IN_VORWERK_CALL.set(True)
+    try:
+        return call(*args)
+    finally:
+        _IN_VORWERK_CALL.reset(token)
 
 
 def http_status_from_exception(err: BaseException) -> int | None:
@@ -48,7 +70,7 @@ def timed_cloud_call(
     logger.debug("Starting Vorwerk %s%s", operation, target)
 
     try:
-        result = call(*args)
+        result = call_pybotvac(call, *args)
     except Exception as err:
         elapsed = monotonic() - started_at
         summary = exception_summary(err)
