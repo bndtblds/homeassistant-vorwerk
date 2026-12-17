@@ -30,10 +30,15 @@ This project follows a simplified version of the guidelines from
   changing availability or resetting the status watchdog.
 - Kept Phoenix heartbeats independent from incoming status traffic and ignored
   invalid nested response, event, state, and action types without reconnecting.
+- Accepted VR7 `cleaning_state` events and empty `errors` values returned as
+  `null`, restoring Companion status and battery updates for affected robots.
 
 ### Thanks
 Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
 integration, for sharing the VR7 API work and offering to collaborate.
+
+Thanks to @beckerpa for testing the unmodified branch and identifying the
+observed VR7 message variants.
 
 ## [2026.12.1] - 2026-12-09
 

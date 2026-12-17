@@ -54,6 +54,25 @@ def _message(robot_id: str, *, charge: int = 73, action: str = "cleaning") -> st
     )
 
 
+def _cleaning_message(robot_id: str = "robot-one") -> str:
+    return json.dumps(
+        [
+            "1",
+            "3",
+            f"robots:{robot_id}",
+            "cleaning_state",
+            {
+                "state": {
+                    "action": "cleaning",
+                    "state": "busy",
+                    "details": {"charge": 73},
+                    "errors": None,
+                }
+            },
+        ]
+    )
+
+
 def test_vr7_messages_are_owned_by_device_and_duplicates_are_ignored() -> None:
     """Never apply another robot's status or emit the same state twice."""
     first = _runtime("first-id")
@@ -124,6 +143,19 @@ def test_vr7_plain_event_updates_only_matching_robot() -> None:
     )
 
 
+def test_vr7_cleaning_state_accepts_null_errors() -> None:
+    """Accept the observed cleaning event without reporting a false error."""
+    runtime = _runtime()
+
+    assert runtime.process_message(_cleaning_message())
+    assert runtime.state == VorwerkVr7State(
+        activity=VacuumActivity.CLEANING,
+        status="Cleaning",
+        battery_level=73,
+        available=True,
+    )
+
+
 @pytest.mark.parametrize(
     ("body", "activity", "status", "battery"),
     [
@@ -182,7 +214,13 @@ def test_vr7_status_mapping(
 
 @pytest.mark.parametrize(
     "body",
-    [{"details": []}, {"details": {}, "errors": {}}],
+    [
+        {"details": []},
+        {"state": "idle", "details": {}, "errors": {}},
+        {"state": "idle", "details": {}, "errors": False},
+        {"state": "idle", "details": {}, "errors": "invalid"},
+        {"state": "idle", "details": {}, "errors": 0},
+    ],
 )
 def test_vr7_rejects_malformed_state_fields(body: dict) -> None:
     """Reject wrong field types instead of emitting a false robot state."""
@@ -451,6 +489,29 @@ async def test_listen_ignores_protocol_and_invalid_status_messages() -> None:
     assert runtime.state.battery_level == 76
     assert runtime._connection_received_status
     listener.assert_called_once_with()
+
+
+async def test_cleaning_state_satisfies_initial_status_watchdog() -> None:
+    """Treat the observed cleaning event as a valid initial robot state."""
+    runtime = _runtime()
+    websocket = MagicMock()
+    websocket.closed = False
+    websocket.receive = AsyncMock(
+        side_effect=[
+            aiohttp.WSMessage(
+                aiohttp.WSMsgType.TEXT,
+                _cleaning_message(),
+                None,
+            ),
+            aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, None),
+        ]
+    )
+
+    await runtime._listen(websocket)
+
+    assert runtime._connection_received_status
+    assert runtime.state.available
+    assert runtime.state.battery_level == 73
 
 
 async def test_empty_status_does_not_reset_watchdog() -> None:

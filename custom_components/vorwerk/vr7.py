@@ -447,7 +447,7 @@ class VorwerkVr7Runtime:
                 body = response.get("body")
             elif event == "last_state":
                 body = payload.get("body")
-            elif event == "state_changed":
+            elif event in {"cleaning_state", "state_changed"}:
                 body = payload.get("state")
             else:
                 raise VorwerkVr7MessageError
@@ -473,6 +473,8 @@ class VorwerkVr7Runtime:
         action = body.get("action")
         details = body.get("details", {})
         errors = body.get("errors", [])
+        if errors is None:
+            errors = []
         if not isinstance(details, dict) or not isinstance(errors, list):
             raise VorwerkVr7MessageError
         if state is not None and not isinstance(state, str):
