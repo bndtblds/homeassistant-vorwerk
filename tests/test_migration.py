@@ -1,7 +1,7 @@
 """Tests for Vorwerk entity registry migrations."""
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -124,14 +124,16 @@ async def test_preserve_schedule_id_during_migration(
             assert hass.states.is_state("switch.upstairs_schedule", "on")
 
 
-@pytest.mark.parametrize("case", ["default", "custom_id", "custom_settings"])
+@pytest.mark.parametrize(
+    "case", ["default", "custom_id", "custom_settings", "disabled"]
+)
 async def test_custom_legacy_schedule_with_current_entry(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     robot: MagicMock,
     case: str,
 ) -> None:
-    """Keep a custom legacy ID when a current entry also exists."""
+    """Both pre-existing targets must still operate the robot after reload."""
     config_entry.add_to_hass(hass)
     registry = er.async_get(hass)
     legacy = create_entry(registry, config_entry, "switch", robot.serial)
@@ -145,17 +147,49 @@ async def test_custom_legacy_schedule_with_current_entry(
         current = registry.async_update_entity(
             current_id, name="Weekday timer", area_id="custom-area"
         )
+    if case == "disabled":
+        legacy = registry.async_update_entity(
+            legacy.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
 
-    for _ in range(2):
-        await _async_migrate_schedule_switch_entities(hass, config_entry, [robot])
-        preserved = registry.async_get(legacy.entity_id)
-        assert preserved is not None
-        assert preserved.id == legacy.id
-        if case == "default":
-            assert preserved.unique_id == f"{robot.serial}_schedule"
-            assert registry.async_get(current_id) is None
-        else:
-            assert registry.async_get(current_id) == current
+    robot.state = {"state": 1, "details": {"charge": 80, "isDocked": True}}
+    robot.get_general_info.return_value.json.return_value = {
+        "data": {"model": "VR300", "firmware": "4.6.3"}
+    }
+    with patch(
+        "custom_components.vorwerk._async_create_robots",
+        new=AsyncMock(return_value=[robot]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        for target in (legacy, current):
+            if target.disabled:
+                assert hass.states.get(target.entity_id) is None
+                continue
+            await hass.services.async_call(
+                "switch", "turn_on", {"entity_id": target.entity_id}, blocking=True
+            )
+            robot.enable_schedule.assert_called_once_with()
+            robot.enable_schedule.reset_mock()
+            await hass.services.async_call(
+                "switch", "turn_off", {"entity_id": target.entity_id}, blocking=True
+            )
+            robot.disable_schedule.assert_called_once_with()
+            robot.disable_schedule.reset_mock()
+
+        switches = {
+            item.entity_id: item.id
+            for item in er.async_entries_for_config_entry(registry, config_entry.entry_id)
+            if item.domain == "switch"
+        }
+        assert switches == {legacy.entity_id: legacy.id, current_id: current.id}
+        assert registry.async_get(legacy.entity_id).disabled_by == legacy.disabled_by
+        assert registry.async_get(current_id).name == current.name
+        assert registry.async_get(current_id).area_id == current.area_id
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
 
 
 async def test_legacy_duplicate_is_removed(

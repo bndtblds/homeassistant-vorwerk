@@ -159,7 +159,7 @@ async def _async_migrate_schedule_switch_entities(
         for registry_entry in er.async_entries_for_config_entry(
             entity_registry, entry.entry_id
         )
-        if registry_entry.domain == "switch"
+        if registry_entry.domain == "switch" and registry_entry.platform == VORWERK_DOMAIN
     ]
 
     entries_by_unique_id = {
@@ -178,25 +178,9 @@ async def _async_migrate_schedule_switch_entities(
             and current_entry is not None
             and legacy_entry.entity_id != default_id
         ):
-            # Prefer the customized legacy ID over a generated replacement.
-            # Avoid discarding a current entry with its own customizations.
-            if (
-                current_entry.entity_id not in {default_id, f"{default_id}_schedule"}
-                or current_entry.name is not None
-                or current_entry.area_id is not None
-                or current_entry.icon is not None
-                or current_entry.device_class is not None
-                or current_entry.disabled
-                or current_entry.hidden
-                # Newer HA versions include a computed name sentinel by default.
-                or any(isinstance(alias, str) for alias in current_entry.aliases)
-                or current_entry.labels
-                or current_entry.categories
-                or current_entry.options
-            ):
-                continue
-            entity_registry.async_remove(current_entry.entity_id)
-            current_entry = None
+            # Either ID may be an automation target, even a generated current ID.
+            # The switch platform binds both existing entries to the same robot.
+            continue
 
         entry_to_keep = current_entry or legacy_entry
         if entry_to_keep is None:

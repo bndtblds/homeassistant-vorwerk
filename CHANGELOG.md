@@ -9,6 +9,8 @@ This project follows a simplified version of the guidelines from
 
 ### Fixed
 - Preserve custom schedule switch IDs and avoid conflicts during migration.
+  When a custom legacy switch and a current switch already exist, both
+  automation targets keep working after reload.
 - Prevented pybotvac from logging private robot and account data during Vorwerk calls.
 - Report rejected robot commands as Home Assistant service errors.
 - Keep supported robots available when another robot is unsupported.
