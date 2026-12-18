@@ -25,7 +25,7 @@ The integration is included in the default HACS store and does not need to be ad
 6. Enter the email address used by the MyKobold app.
 7. Enter the one-time code sent by Vorwerk.
 
-The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account. Robots are updated independently: reachable robots continue to work if another robot is offline. Unavailable robots are retried automatically and recover without reloading the integration.
+The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account.
 
 ## Entities
 
@@ -109,6 +109,8 @@ Install updates through HACS and restart Home Assistant when requested. See the 
 Before opening a [GitHub issue](https://github.com/bndtblds/homeassistant-vorwerk/issues), search existing reports and include the robot model, Home Assistant version, integration version, relevant logs, and the action that failed.
 
 Before publishing logs, remove email addresses, passwords, one-time codes, access tokens, robot secrets, serial numbers, device IDs, and personal device or room names. Check URLs and response contents too, including messages from `pybotvac`. Logs are not guaranteed to be anonymous.
+
+Development and contribution guidelines are available in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Credits and license
 

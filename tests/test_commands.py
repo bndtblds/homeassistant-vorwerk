@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.vorwerk import VorwerkRobotState
+from custom_components.vorwerk.diagnostics import call_pybotvac
 from custom_components.vorwerk.switch import VorwerkScheduleSwitch
 from custom_components.vorwerk.vacuum import VorwerkVacuumEntity
 
@@ -37,7 +38,7 @@ async def test_robot_command_uses_executor_and_refreshes(
     ) as executor_job:
         await entity._async_call_robot_command(command, 1, "argument")
 
-    executor_job.assert_called_once_with(command, 1, "argument")
+    executor_job.assert_called_once_with(call_pybotvac, command, 1, "argument")
     coordinator.async_request_refresh.assert_awaited_once_with()
 
 

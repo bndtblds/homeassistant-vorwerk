@@ -132,6 +132,8 @@ async def test_successful_login_with_multiple_robots(hass: HomeAssistant) -> Non
             "custom_components.vorwerk.config_flow.VorwerkConfigFlow._fetch_robots",
             return_value=robots,
         ) as fetch_robots,
+        # Entry setup is outside this flow test and would contact the fake robots.
+        patch("custom_components.vorwerk.async_setup_entry", return_value=False),
     ):
         code_form = await hass.config_entries.flow.async_init(
             VORWERK_DOMAIN,
@@ -142,6 +144,7 @@ async def test_successful_login_with_multiple_robots(hass: HomeAssistant) -> Non
             code_form["flow_id"],
             {CONF_CODE: " 123456 "},
         )
+        await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "owner@example.com"
