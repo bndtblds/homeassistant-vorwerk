@@ -10,6 +10,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from http import HTTPStatus
 from time import monotonic
 from typing import Any
 from uuid import uuid4
@@ -247,11 +248,31 @@ class VorwerkVr7Runtime:
                     else "Companion connection"
                 )
                 if operation not in self._failed_operations:
-                    _LOGGER.warning(
-                        "Vorwerk %s failed (%s)",
-                        operation,
-                        type(err).__name__,
-                    )
+                    if isinstance(err, aiohttp.ClientResponseError):
+                        delay = COMPANION_RECONNECT_DELAYS[
+                            min(
+                                0 if self._connection_received_status else retry,
+                                len(COMPANION_RECONNECT_DELAYS) - 1,
+                            )
+                        ]
+                        try:
+                            message = HTTPStatus(err.status).phrase
+                        except ValueError:
+                            message = "HTTP error"
+                        _LOGGER.warning(
+                            "Vorwerk %s failed (HTTP status %s: %s); "
+                            "retrying in %s seconds",
+                            operation,
+                            err.status,
+                            message,
+                            delay,
+                        )
+                    else:
+                        _LOGGER.warning(
+                            "Vorwerk %s failed (%s)",
+                            operation,
+                            type(err).__name__,
+                        )
                     self._failed_operations.add(operation)
             finally:
                 self._set_unavailable()

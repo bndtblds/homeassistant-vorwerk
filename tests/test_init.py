@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.loader import async_get_integration
 from pybotvac.exceptions import NeatoException, NeatoRobotException
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from requests import Timeout
@@ -19,14 +21,30 @@ from custom_components.vorwerk import (
     VorwerkRuntimeData,
     _async_create_robots,
     _create_vr7_runtimes,
+    async_setup,
     async_unload_entry,
 )
 from custom_components.vorwerk.const import (
+    VORWERK_DOMAIN,
     VORWERK_ROBOTS,
     VORWERK_VR7_ID_TOKEN,
     VORWERK_VR7_ROBOTS,
 )
 from custom_components.vorwerk.coordinator import VorwerkDataUpdateCoordinator
+
+
+async def test_integration_version_is_logged_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Log the manifest version once when the integration is loaded."""
+    integration = await async_get_integration(hass, VORWERK_DOMAIN)
+    with caplog.at_level(logging.INFO, logger="custom_components.vorwerk"):
+        assert await async_setup(hass, {})
+
+    assert caplog.messages.count(
+        f"Vorwerk integration version: {integration.version}"
+    ) == 1
 
 
 async def test_config_entry_lifecycle(

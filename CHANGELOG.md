@@ -13,6 +13,12 @@ This project follows a simplified version of the guidelines from
 - Added read-only VR7 vacuum status and battery entities through independent
   Companion WebSocket connections. VR7 control, maps, and zones are not included.
 
+### Changed
+- Extended calendar versions with per-branch development numbers and sanitized
+  branch metadata for uniquely identifiable test builds. Branch metadata does
+  not define an update order between branches.
+- Logged the manifest version once when the integration loads.
+
 ### Fixed
 - Disabled unnecessary polling for VR7 vacuum and battery entities; status,
   battery, and availability continue to update through Companion WebSocket events.
@@ -32,6 +38,8 @@ This project follows a simplified version of the guidelines from
   invalid nested response, event, state, and action types without reconnecting.
 - Accepted VR7 `cleaning_state` events and empty `errors` values returned as
   `null`, restoring Companion status and battery updates for affected robots.
+- Added privacy-safe Companion HTTP failure details with status, sanitized
+  message, and the wait before the next connection attempt.
 
 ### Thanks
 Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
@@ -86,7 +94,9 @@ Thanks to @noehr2 for confirming the fix on a VR300.
 - Documented the polling interval and known integration limitations.
 - Moved the schedule switch icon to Home Assistant icon translations and normalized device manufacturer metadata.
 - Clarified the `pybotvac` pinning rationale and reorganized the README into a more standard user-facing structure.
-- Activated calendar versioning in the format `YYYY.M.N`, where `N` is the release sequence within the month.
+- Activated calendar versioning in the format `YYYY.MM.PATCH`. Development
+  builds extend it with a per-branch development number and sanitized branch
+  metadata; regular releases use the base version only.
 
 ### Fixed
 - Removed the legacy vacuum `state` override so Home Assistant derives the state from `VacuumActivity` as required by Home Assistant 2026.9.

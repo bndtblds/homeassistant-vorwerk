@@ -115,6 +115,28 @@ Before opening a [GitHub issue](https://github.com/bndtblds/homeassistant-vorwer
 
 Before publishing logs, remove email addresses, passwords, one-time codes, access tokens, robot secrets, serial numbers, device IDs, and personal device or room names. Check URLs and response contents too, including messages from `pybotvac`. Logs are not guaranteed to be anonymous.
 
+## Development and versioning
+
+The integration uses calendar versions in `YYYY.MM.PATCH` format. The `version`
+field in `custom_components/vorwerk/manifest.json` is the single source of the
+version; do not add runtime Git lookups or separate version files.
+
+Development builds use
+`YYYY.MM.PATCH-dev.N+sanitized.branch.name`. Use the actual Git branch name,
+replace characters that are not valid in the version format with dots, and
+increment `N` independently for every branch whenever a new test build is made.
+For example, `feature/vr7-support` starts at
+`2026.12.2-dev.1+feature.vr7-support`, while `fix/auth` starts at
+`2026.12.2-dev.1+fix.auth`. Branch metadata uniquely identifies development
+builds, but does not define an update order between branches. Only the
+development number orders builds from the same branch.
+
+Regular releases are created from `main` and use only `YYYY.MM.PATCH`, without a
+development number or branch metadata. Before creating a release, update the
+manifest and changelog, then use an exactly matching `vYYYY.MM.PATCH` tag. The
+release workflow rejects development versions and verifies the tag against the
+manifest before running tests, HACS validation, Hassfest, and release creation.
+
 ## Credits and license
 
 This integration is a maintained fork of [`trunneml/homeassistant-vorwerk`](https://github.com/trunneml/homeassistant-vorwerk), which was originally based on Home Assistant's Neato integration and adapted for the Vorwerk authentication flow.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -875,6 +876,44 @@ async def test_auth_failure_recovers_without_reload(
     assert "private-serial" not in caplog.text
     assert "robot-one" not in caplog.text
     assert websocket.closed
+
+
+async def test_client_response_error_logs_safe_retry_details(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Log only safe HTTP metadata and the next Companion retry delay."""
+    runtime = _runtime()
+    request_info = MagicMock()
+    request_info.real_url = "https://example.test/private?token=private-token"
+    error = aiohttp.ClientResponseError(
+        request_info,
+        (),
+        status=503,
+        message="private response body with private-token",
+        headers={"Authorization": "Bearer private-token"},
+    )
+    runtime._fetch_websocket_bearer = AsyncMock(
+        side_effect=[error, asyncio.CancelledError]
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="custom_components.vorwerk"),
+        patch("custom_components.vorwerk.vr7.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await runtime._run()
+
+    assert caplog.messages == [
+        (
+            "Vorwerk Companion connection failed "
+            f"(HTTP status 503: {HTTPStatus.SERVICE_UNAVAILABLE.phrase}); "
+            "retrying in 1 seconds"
+        )
+    ]
+    assert "private-token" not in caplog.text
+    assert "private response body" not in caplog.text
+    assert "example.test" not in caplog.text
+    assert "Authorization" not in caplog.text
 
 
 async def test_stop_cancels_connection_task_and_closes_websocket() -> None:

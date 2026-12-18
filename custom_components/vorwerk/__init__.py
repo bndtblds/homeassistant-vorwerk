@@ -19,6 +19,7 @@ from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from pybotvac.exceptions import (
     NeatoException,
     NeatoRobotException,
@@ -101,6 +102,8 @@ VorwerkConfigEntry = ConfigEntry[VorwerkRuntimeData]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Vorwerk integration."""
+    integration = await async_get_integration(hass, VORWERK_DOMAIN)
+    _LOGGER.info("Vorwerk integration version: %s", integration.version)
     service.async_register_platform_entity_service(
         hass,
         VORWERK_DOMAIN,
