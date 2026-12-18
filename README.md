@@ -111,6 +111,8 @@ Install updates through HACS and restart Home Assistant when requested. See the 
 
 Before opening a [GitHub issue](https://github.com/bndtblds/homeassistant-vorwerk/issues), search existing reports and include the robot model, Home Assistant version, integration version, relevant logs, and the action that failed. Never publish account credentials, one-time codes, or robot secrets.
 
+Development and contribution guidelines are available in [CONTRIBUTING.md](./CONTRIBUTING.md).
+
 ## Credits and license
 
 This integration is a maintained fork of [`trunneml/homeassistant-vorwerk`](https://github.com/trunneml/homeassistant-vorwerk), which was originally based on Home Assistant's Neato integration and adapted for the Vorwerk authentication flow.
