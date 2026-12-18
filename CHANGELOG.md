@@ -8,7 +8,36 @@ This project follows a simplified version of the guidelines from
 ## [Unreleased]
 
 ### Fixed
-- Changed the standard spot-cleaning action to clean a 2 × 2 m area once in Turbo mode instead of inheriting pybotvac's 4 × 4 m, twice-cleaning defaults.
+- Changed the standard spot-cleaning action to request a 2 × 2 m area once in
+  Turbo mode instead of inheriting pybotvac's 4 × 4 m, twice-cleaning defaults.
+- Keep existing schedule switch entity IDs when migrating the internal unique ID.
+  If both entries already exist, only the current switch is kept. Update any
+  automations that target the removed legacy switch to use the current ID.
+- Prevented pybotvac from logging private robot and account data during Vorwerk calls.
+- Report rejected robot commands as Home Assistant service errors.
+- Keep supported robots available when another robot is unsupported.
+- Isolated robot initialization and polling failures so one unavailable robot no
+  longer prevents other robots in the same account from operating. Unavailable
+  robots are retried automatically and recover without reloading the integration.
+- Prevent overlapping status requests for the same robot after a configuration
+  reload, including the request made when the replacement robot is initialized.
+
+## [2026.12.1] - 2026-12-09
+
+### Fixed
+- Fixed authentication and setup failures affecting VR200 and VR300 robots.
+- Improved handling of robot connection failures.
+
+### Changed
+- Improved error messages and debug logging.
+- Reduced repeated warnings when a robot is unreachable.
+
+### Thanks
+Special thanks to @beckerpa for his extensive testing,
+identifying the missing robot data, and helping resolve
+the setup issue.
+
+Thanks to @noehr2 for confirming the fix on a VR300.
 
 ## [2026.10.1] - 2026-10-13
 

@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.vorwerk import VorwerkRobotState
+from custom_components.vorwerk.diagnostics import call_pybotvac
 from custom_components.vorwerk.switch import VorwerkScheduleSwitch
 from custom_components.vorwerk.vacuum import VorwerkVacuumEntity
 
@@ -37,7 +38,7 @@ async def test_robot_command_uses_executor_and_refreshes(
     ) as executor_job:
         await entity._async_call_robot_command(command, 1, "argument")
 
-    executor_job.assert_called_once_with(command, 1, "argument")
+    executor_job.assert_called_once_with(call_pybotvac, command, 1, "argument")
     coordinator.async_request_refresh.assert_awaited_once_with()
 
 
@@ -70,9 +71,11 @@ async def test_robot_command_timeout(
     with (
         patch.object(hass, "async_add_executor_job", return_value=pending),
         patch("custom_components.vorwerk.entity.ROBOT_API_TIMEOUT", 0.01),
-        pytest.raises(HomeAssistantError),
+        pytest.raises(HomeAssistantError) as error,
     ):
         await entity._async_call_robot_command(MagicMock())
+
+    assert error.value.translation_placeholders["robot"] == entity.robot.name
 
 
 async def test_robot_command_api_error(
