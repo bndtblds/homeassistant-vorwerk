@@ -8,6 +8,8 @@ This project follows a simplified version of the guidelines from
 ## [Unreleased]
 
 ### Fixed
+- Changed the standard spot-cleaning action to request a 2 × 2 m area once in
+  Turbo mode instead of inheriting pybotvac's 4 × 4 m, twice-cleaning defaults.
 - Keep existing schedule switch entity IDs when migrating the internal unique ID.
   If both entries already exist, only the current switch is kept. Update any
   automations that target the removed legacy switch to use the current ID.
