@@ -2,13 +2,13 @@
 
 [![HACS Default](https://img.shields.io/badge/HACS-Default-orange.svg)](https://www.hacs.xyz/)
 
-Control Vorwerk Kobold VR200 and VR300 robot vacuums from Home Assistant through the Vorwerk cloud account used by the MyKobold app.
+Connect Vorwerk Kobold VR200, VR300, and VR7 robot vacuums to Home Assistant through the Vorwerk cloud account used by the MyKobold app. VR7 support currently provides status and battery information.
 
 ## Requirements
 
 - Home Assistant 2026.2.0 or newer
 - HACS
-- A MyKobold account with a VR200 or VR300
+- A MyKobold account with a VR200, VR300, or VR7
 - Internet access from Home Assistant
 
 Local-only control is not supported.
@@ -27,13 +27,19 @@ The integration is included in the default HACS store and does not need to be ad
 
 The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account.
 
-## Entities
+## Features
 
-| Entity | Purpose |
-| --- | --- |
-| Vacuum | Start or resume, pause, stop, return to base, locate, and spot clean |
-| Battery sensor | Battery charge in percent |
-| Schedule switch | Enable or disable the schedule stored on the robot |
+| Feature | VR200 / VR300 | VR7 |
+| --- | --- | --- |
+| Vacuum status and availability | Yes | Yes, read-only |
+| Battery sensor | Charge in percent | Charge in percent |
+| Start/resume, pause, stop, return to base | Yes | No |
+| Locate and spot cleaning | Yes | No |
+| Custom cleaning and named zones | Yes, see below | No |
+| Schedule switch | Enable or disable the robot's schedule | No |
+| Map images | No | No |
+
+VR200/VR300 status is polled once per minute. VR7 status, battery, and availability update through Companion WebSocket events; its entities are not polled by Home Assistant. The connection also uses regular status checks and reconnects automatically after temporary failures.
 
 ## Vacuum states and status
 
@@ -46,11 +52,11 @@ The login uses the MyKobold account, not a Vorwerk online-shop account. Home Ass
 | `idle` | Stopped and not docked or charging |
 | `error` | Robot error |
 
-The `status` attribute provides additional Vorwerk-specific details such as the cleaning mode, action, and zone. Examples include `Turbo Suspended Cleaning` and `Eco Map cleaning Kitchen`.
+For VR200/VR300, the `status` attribute provides details such as the cleaning mode, action, and zone. Examples include `Turbo Suspended Cleaning` and `Eco Map cleaning Kitchen`. VR7 provides a basic status description.
 
 ## Custom cleaning
 
-The `vorwerk.custom_cleaning` action starts a cleaning run with explicit settings.
+The `vorwerk.custom_cleaning` action starts a cleaning run with explicit settings on **VR200/VR300 only**.
 
 | Parameter | Values | Default |
 | --- | --- | --- |
@@ -86,7 +92,7 @@ Automatic reauthentication is not available. If saved credentials are rejected, 
 
 ### The robot is unavailable
 
-Check whether the robot is online in the MyKobold app and whether Home Assistant has internet access. The integration updates once per minute, so temporary cloud failures can clear on a later update. Relevant messages appear under **Settings → System → Logs** with logger `custom_components.vorwerk`.
+Check whether the robot is online in the MyKobold app and whether Home Assistant has internet access. Temporary cloud failures can clear on a later update or reconnection. Relevant messages appear under **Settings → System → Logs** with logger `custom_components.vorwerk`.
 
 ### Named-zone cleaning fails
 
@@ -99,8 +105,7 @@ Home Assistant preserves customized names. Change the display name in the entity
 ## Limitations
 
 - The integration depends on the unofficial Vorwerk cloud interface and the `pybotvac` library. Cloud changes or outages can interrupt operation.
-- Map images and map sensor entities are not provided.
-- A normal start can use the mode selected by the robot or cloud. Use `vorwerk.custom_cleaning` to select Eco or Turbo explicitly.
+- On VR200/VR300, a normal start can use the mode selected by the robot or cloud. Use `vorwerk.custom_cleaning` to select Eco or Turbo explicitly.
 
 ## Updates and support
 
@@ -115,5 +120,7 @@ Development and contribution guidelines are available in [CONTRIBUTING.md](./CON
 ## Credits and license
 
 This integration is a maintained fork of [`trunneml/homeassistant-vorwerk`](https://github.com/trunneml/homeassistant-vorwerk), which was originally based on Home Assistant's Neato integration and adapted for the Vorwerk authentication flow.
+
+VR7 discovery was developed with API research and collaboration from [`@jmzg93`](https://github.com/jmzg93), the original developer of the [`Kobold VR7 Home Assistant integration`](https://github.com/jmzg93/koboldVR7Integration).
 
 The project is licensed under the [Apache License 2.0](./LICENSE).

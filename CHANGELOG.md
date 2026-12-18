@@ -7,7 +7,24 @@ This project follows a simplified version of the guidelines from
 
 ## [Unreleased]
 
+### Added
+- Added experimental VR7 device discovery through Vorwerk's Orbital API using
+  the existing MyKobold login.
+- Added read-only VR7 vacuum status and battery entities through independent
+  Companion WebSocket connections. VR7 control, maps, and zones are not included.
+
+### Changed
+- Extended calendar versions with per-branch development numbers and sanitized
+  branch metadata for uniquely identifiable test builds. Branch metadata does
+  not define an update order between branches.
+- Logged the manifest version once when the integration loads.
+- Restored the established `YYYY.M.N` release format, where `N` is the monthly
+  release counter, and added manifest-version suffixes to all Vorwerk warnings,
+  errors, and critical messages.
+
 ### Fixed
+- Disabled unnecessary polling for VR7 vacuum and battery entities; status,
+  battery, and availability continue to update through Companion WebSocket events.
 - Keep existing schedule switch entity IDs when migrating the internal unique ID.
   If both entries already exist, only the current switch is kept. Update any
   automations that target the removed legacy switch to use the current ID.
@@ -17,8 +34,33 @@ This project follows a simplified version of the guidelines from
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.
+- Isolated VR7 connections by device, rejected mismatched and malformed status
+  messages, suppressed duplicate states after reconnects, and closed background
+  tasks during unload.
+- Reconnected VR7 status channels after failed probes, required explicit device
+  assignment for status events, kept paused status ahead of cleaning actions, and
+  limited custom cleaning to vacuums that support starting a cleaning run.
+- Distinguished Phoenix acknowledgements from robot states and channel failures,
+  ignored unrelated or malformed status events, and kept empty responses from
+  changing availability or resetting the status watchdog.
+- Kept Phoenix heartbeats independent from incoming status traffic and ignored
+  invalid nested response, event, state, and action types without reconnecting.
+- Accepted VR7 `cleaning_state` events and empty `errors` values returned as
+  `null`, restoring Companion status and battery updates for affected robots.
+- Added privacy-safe Companion HTTP failure details with status, sanitized
+  message, and the wait before the next connection attempt.
+- Prevented pybotvac from logging private robot and account data during Vorwerk calls.
+- Report rejected robot commands as Home Assistant service errors.
+- Keep supported robots available when another robot is unsupported.
 - Prevent overlapping status requests for the same robot after a configuration
   reload, including the request made when the replacement robot is initialized.
+
+### Thanks
+Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
+integration, for sharing the VR7 API work and offering to collaborate.
+
+Thanks to @beckerpa for testing the unmodified branch and identifying the
+observed VR7 message variants.
 
 ## [2026.12.1] - 2026-12-09
 

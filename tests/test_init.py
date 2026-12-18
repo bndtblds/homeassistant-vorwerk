@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -9,6 +10,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.loader import async_get_integration
 from pybotvac.exceptions import NeatoException, NeatoRobotException
 from pybotvac.robot import Robot
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -20,10 +22,31 @@ from custom_components.vorwerk import (
     VorwerkRobotState,
     VorwerkRuntimeData,
     _async_create_robots,
+    _create_vr7_runtimes,
+    async_setup,
     async_unload_entry,
 )
-from custom_components.vorwerk.const import VORWERK_ROBOTS
+from custom_components.vorwerk.const import (
+    VORWERK_DOMAIN,
+    VORWERK_ROBOTS,
+    VORWERK_VR7_ID_TOKEN,
+    VORWERK_VR7_ROBOTS,
+)
 from custom_components.vorwerk.coordinator import VorwerkDataUpdateCoordinator
+
+
+async def test_integration_version_is_logged_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Log the manifest version once when the integration is loaded."""
+    integration = await async_get_integration(hass, VORWERK_DOMAIN)
+    with caplog.at_level(logging.INFO, logger="custom_components.vorwerk"):
+        assert await async_setup(hass, {})
+
+    assert caplog.messages.count(
+        f"Vorwerk integration version: {integration.version}"
+    ) == 1
 
 
 async def test_config_entry_lifecycle(
@@ -100,6 +123,29 @@ async def test_config_entry_lifecycle(
     assert config_entry.runtime_data.robots[0].state is not runtime.state
     with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
         assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_unload_stops_all_vr7_runtimes(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Stop every Companion connection when the config entry unloads."""
+    first = MagicMock()
+    first.stop = AsyncMock()
+    second = MagicMock()
+    second.stop = AsyncMock()
+    config_entry.runtime_data = VorwerkRuntimeData(
+        robots=[], vr7_robots=[first, second]
+    )
+
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms",
+        new=AsyncMock(return_value=True),
+    ):
+        assert await async_unload_entry(hass, config_entry)
+
+    first.stop.assert_awaited_once_with()
+    second.stop.assert_awaited_once_with()
 
 
 async def test_robot_initialization_failure_is_isolated(
@@ -220,6 +266,114 @@ async def test_setup_keeps_available_robot_running(
     assert first.state.available
     assert not second.coordinator.last_update_success
     assert not second.state.available
+
+
+async def test_setup_loads_when_all_legacy_robots_are_unavailable(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Keep the entry loaded when every saved legacy robot is offline."""
+    robots = []
+    for serial in ("VR200-1111", "VR300-2222"):
+        robot = MagicMock()
+        robot.name = "Private robot"
+        robot.serial = serial
+        type(robot).state = PropertyMock(side_effect=NeatoRobotException("offline"))
+        robot.get_general_info.side_effect = NeatoRobotException("offline")
+        robots.append(robot)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vorwerk._async_create_robots",
+            new=AsyncMock(return_value=robots),
+        ),
+        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert len(config_entry.runtime_data.robots) == 2
+    assert all(
+        not runtime.coordinator.last_update_success
+        for runtime in config_entry.runtime_data.robots
+    )
+
+
+async def test_mixed_account_starts_vr7_when_legacy_robot_is_unavailable(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Initialize Companion independently from an unavailable legacy robot."""
+    legacy = MagicMock()
+    legacy.name = "Legacy"
+    legacy.serial = "VR200-1111"
+    type(legacy).state = PropertyMock(side_effect=NeatoRobotException("offline"))
+    legacy.get_general_info.side_effect = NeatoRobotException("offline")
+    vr7 = MagicMock()
+    config_entry = MockConfigEntry(
+        domain=config_entry.domain,
+        unique_id=config_entry.unique_id,
+        title=config_entry.title,
+        data={
+        **config_entry.data,
+        VORWERK_VR7_ID_TOKEN: "private-token",
+        VORWERK_VR7_ROBOTS: [
+            {
+                "id": "vr7-id",
+                "name": "New robot",
+                "serial": "private-serial",
+                "model": "VR7",
+                "firmware": "1.2.3",
+                "vendor": "Vorwerk",
+            }
+        ],
+        },
+    )
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.vorwerk._async_create_robots",
+            new=AsyncMock(return_value=[legacy]),
+        ),
+        patch("custom_components.vorwerk._create_vr7_runtimes", return_value=[vr7]),
+        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    assert not config_entry.runtime_data.robots[0].coordinator.last_update_success
+    assert config_entry.runtime_data.vr7_robots == [vr7]
+    vr7.start.assert_called_once_with()
+
+
+async def test_create_single_and_multiple_vr7_runtimes(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Create exactly one isolated runtime per configured VR7."""
+    robots = [
+        {
+            "id": robot_id,
+            "name": robot_id,
+            "serial": "",
+            "model": "VR7",
+            "firmware": "",
+            "vendor": "Vorwerk",
+        }
+        for robot_id in ("first", "second")
+    ]
+    entry = MockConfigEntry(
+        domain=config_entry.domain,
+        data={
+            **config_entry.data,
+            VORWERK_VR7_ID_TOKEN: "private-token",
+            VORWERK_VR7_ROBOTS: robots,
+        },
+    )
+
+    runtimes = _create_vr7_runtimes(hass, entry)
+
+    assert [runtime.unique_id for runtime in runtimes] == ["vr7_first", "vr7_second"]
+    legacy_entry = MockConfigEntry(domain=config_entry.domain, data=config_entry.data)
+    assert _create_vr7_runtimes(hass, legacy_entry) == []
 
 
 async def test_slow_robot_does_not_block_other_update(

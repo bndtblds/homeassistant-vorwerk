@@ -6,11 +6,31 @@ from datetime import timedelta
 VORWERK_DOMAIN = "vorwerk"
 
 VORWERK_ROBOTS = "robots"
+VORWERK_VR7_ROBOTS = "vr7_robots"
+VORWERK_VR7_ID_TOKEN = "vr7_id_token"
 VORWERK_ROBOT_NAME = "name"
 VORWERK_ROBOT_SERIAL = "serial"
 VORWERK_ROBOT_SECRET = "secret"
 VORWERK_ROBOT_TRAITS = "traits"
 VORWERK_ROBOT_ENDPOINT = "endpoint"
+
+VORWERK_VR7_ROBOT_ID = "id"
+VORWERK_VR7_ROBOT_NAME = "name"
+VORWERK_VR7_ROBOT_SERIAL = "serial"
+VORWERK_VR7_ROBOT_MODEL = "model"
+VORWERK_VR7_ROBOT_FIRMWARE = "firmware"
+VORWERK_VR7_ROBOT_VENDOR = "vendor"
+
+COMPANION_HOST = "https://api-2-prod.companion.kobold.vorwerk.com"
+COMPANION_WS_URL = f"{COMPANION_HOST.replace('https://', 'wss://')}/api/ws"
+COMPANION_APP_HEADERS = {
+    "mobile-app-version": "3.12.1",
+    "mobile-app-build": "40408",
+    "mobile-app-os": "android",
+    "mobile-app-os-version": "11",
+    "Accept-Encoding": "gzip",
+    "User-Agent": "okhttp/5.1.0",
+}
 
 VORWERK_PLATFORMS = ["vacuum", "switch", "sensor"]
 

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import voluptuous as vol
+from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -23,6 +24,9 @@ async def test_service_registration(hass: HomeAssistant) -> None:
     assert register.call_args.args[:3] == (hass, "vorwerk", "custom_cleaning")
     assert register.call_args.kwargs["entity_domain"] == "vacuum"
     assert register.call_args.kwargs["func"] == "async_custom_cleaning"
+    assert register.call_args.kwargs["required_features"] == [
+        VacuumEntityFeature.START
+    ]
 
 
 def test_service_schema_defaults_and_optional_zone() -> None:

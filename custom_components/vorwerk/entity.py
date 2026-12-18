@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Callable
 from time import monotonic
 from typing import Any
@@ -15,8 +14,9 @@ from requests import Response
 from .const import ROBOT_API_TIMEOUT, VORWERK_DOMAIN
 from .coordinator import VorwerkDataUpdateCoordinator
 from .diagnostics import call_pybotvac, exception_summary, robot_log_id
+from .log import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class VorwerkEntity(CoordinatorEntity[VorwerkDataUpdateCoordinator]):

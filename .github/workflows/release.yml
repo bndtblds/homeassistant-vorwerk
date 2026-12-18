@@ -17,21 +17,7 @@ jobs:
       - name: Verify tag and manifest versions
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          manifest = json.loads(
-              Path("custom_components/vorwerk/manifest.json").read_text()
-          )
-          tag_version = os.environ["RELEASE_TAG"].removeprefix("v")
-          if manifest["version"] != tag_version:
-              raise SystemExit(
-                  f"Tag {tag_version} does not match manifest {manifest['version']}"
-              )
-          PY
+        run: python -m scripts.validate_release
 
   tests:
     runs-on: ubuntu-24.04

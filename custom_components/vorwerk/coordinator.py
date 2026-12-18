@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -13,11 +12,12 @@ from requests import RequestException
 
 from .const import MIN_TIME_BETWEEN_UPDATES, ROBOT_API_TIMEOUT
 from .diagnostics import exception_summary, robot_log_id
+from .log import get_logger
 
 if TYPE_CHECKING:
     from . import VorwerkRobotState
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 _DATA_UPDATE_FUTURES = "vorwerk_robot_update_futures"
 
 
@@ -36,7 +36,6 @@ def clear_robot_job(
         jobs.pop(serial, None)
     if not future.cancelled():
         future.exception()
-
 
 
 class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):
