@@ -30,6 +30,7 @@ from custom_components.vorwerk.const import (
     VORWERK_ROBOTS,
     VORWERK_VR7_ROBOTS,
 )
+from custom_components.vorwerk.log import async_configure_version_logging
 
 
 async def test_user_step(hass: HomeAssistant) -> None:
@@ -404,10 +405,14 @@ def test_session_keeps_id_token_auth0_bearer_header() -> None:
 
 
 @pytest.mark.parametrize("status_code", [401, 403, 503])
-def test_robot_list_errors_do_not_request_another_endpoint(
-    caplog: pytest.LogCaptureFixture, status_code: int,
+async def test_robot_list_errors_do_not_request_another_endpoint(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    status_code: int,
 ) -> None:
     """Even an HTTP 401 must fail without trying another endpoint."""
+    version = await async_configure_version_logging(hass)
+    caplog.clear()
     session = VorwerkSession()
 
     with (
@@ -422,7 +427,8 @@ def test_robot_list_errors_do_not_request_another_endpoint(
     get.assert_called_once_with("users/me/robots")
     warning = next(record for record in caplog.records if record.levelno == logging.WARNING)
     assert warning.message == (
-        f"Vorwerk robot list request failed (NeatoException, HTTP status {status_code})"
+        f"Vorwerk robot list request failed (NeatoException, HTTP status {status_code}) "
+        f"[Vorwerk version: {version}]"
     )
     assert "private response" not in caplog.text
 

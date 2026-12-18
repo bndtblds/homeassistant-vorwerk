@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Any
 
 from homeassistant.components.vacuum import (
@@ -18,9 +17,10 @@ from . import VorwerkConfigEntry
 from .const import ROBOT_API_TIMEOUT, VORWERK_DOMAIN
 from .diagnostics import exception_summary, robot_log_id, timed_robot_call
 from .entity import VorwerkEntity
+from .log import get_logger
 from .vr7 import VorwerkVr7Runtime
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 ATTR_STATUS = "status"
 PARALLEL_UPDATES = 1

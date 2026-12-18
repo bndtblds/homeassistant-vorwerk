@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,7 +18,6 @@ from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.loader import async_get_integration
 from pybotvac.exceptions import (
     NeatoException,
     NeatoRobotException,
@@ -60,9 +58,10 @@ from .const import (
 )
 from .coordinator import VorwerkDataUpdateCoordinator
 from .diagnostics import exception_summary, robot_log_id, timed_robot_call
+from .log import async_configure_version_logging, get_logger
 from .vr7 import VorwerkVr7Runtime
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 PLATFORMS = list(VORWERK_PLATFORMS)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(VORWERK_DOMAIN)
@@ -102,8 +101,8 @@ VorwerkConfigEntry = ConfigEntry[VorwerkRuntimeData]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Vorwerk integration."""
-    integration = await async_get_integration(hass, VORWERK_DOMAIN)
-    _LOGGER.info("Vorwerk integration version: %s", integration.version)
+    version = await async_configure_version_logging(hass)
+    _LOGGER.info("Vorwerk integration version: %s", version)
     service.async_register_platform_entity_service(
         hass,
         VORWERK_DOMAIN,

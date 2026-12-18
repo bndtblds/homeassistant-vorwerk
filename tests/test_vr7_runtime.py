@@ -10,7 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 from homeassistant.components.vacuum import VacuumActivity, VacuumEntityFeature
+from homeassistant.core import HomeAssistant
 
+from custom_components.vorwerk.log import async_configure_version_logging
 from custom_components.vorwerk.sensor import VorwerkVr7BatterySensor
 from custom_components.vorwerk.vacuum import ATTR_STATUS, VorwerkVr7VacuumEntity
 from custom_components.vorwerk.vr7 import (
@@ -879,9 +881,12 @@ async def test_auth_failure_recovers_without_reload(
 
 
 async def test_client_response_error_logs_safe_retry_details(
+    hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Log only safe HTTP metadata and the next Companion retry delay."""
+    version = await async_configure_version_logging(hass)
+    caplog.clear()
     runtime = _runtime()
     request_info = MagicMock()
     request_info.real_url = "https://example.test/private?token=private-token"
@@ -907,7 +912,7 @@ async def test_client_response_error_logs_safe_retry_details(
         (
             "Vorwerk Companion connection failed "
             f"(HTTP status 503: {HTTPStatus.SERVICE_UNAVAILABLE.phrase}); "
-            "retrying in 1 seconds"
+            f"retrying in 1 seconds [Vorwerk version: {version}]"
         )
     ]
     assert "private-token" not in caplog.text

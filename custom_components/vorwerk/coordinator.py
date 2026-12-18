@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
@@ -13,11 +12,12 @@ from requests import RequestException
 
 from .const import MIN_TIME_BETWEEN_UPDATES, ROBOT_API_TIMEOUT
 from .diagnostics import exception_summary, robot_log_id
+from .log import get_logger
 
 if TYPE_CHECKING:
     from . import VorwerkRobotState
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class VorwerkDataUpdateCoordinator(DataUpdateCoordinator["VorwerkRobotState"]):

@@ -18,6 +18,9 @@ This project follows a simplified version of the guidelines from
   branch metadata for uniquely identifiable test builds. Branch metadata does
   not define an update order between branches.
 - Logged the manifest version once when the integration loads.
+- Restored the established `YYYY.M.N` release format, where `N` is the monthly
+  release counter, and added manifest-version suffixes to all Vorwerk warnings,
+  errors, and critical messages.
 
 ### Fixed
 - Disabled unnecessary polling for VR7 vacuum and battery entities; status,
@@ -94,9 +97,7 @@ Thanks to @noehr2 for confirming the fix on a VR300.
 - Documented the polling interval and known integration limitations.
 - Moved the schedule switch icon to Home Assistant icon translations and normalized device manufacturer metadata.
 - Clarified the `pybotvac` pinning rationale and reorganized the README into a more standard user-facing structure.
-- Activated calendar versioning in the format `YYYY.MM.PATCH`. Development
-  builds extend it with a per-branch development number and sanitized branch
-  metadata; regular releases use the base version only.
+- Activated calendar versioning in the format `YYYY.M.N`, where `N` is the release sequence within the month.
 
 ### Fixed
 - Removed the legacy vacuum `state` override so Home Assistant derives the state from `VacuumActivity` as required by Home Assistant 2026.9.

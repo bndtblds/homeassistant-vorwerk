@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -33,8 +32,9 @@ from .const import (
     VORWERK_VR7_ROBOT_VENDOR,
 )
 from .diagnostics import timed_cloud_call
+from .log import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 ORBITAL_ROBOT_LIST_URL = "https://orbital.ksecosys.com/users/me/robots"
 ORBITAL_ACCEPT = "application/vnd.neato.orbital-http.v1+json"

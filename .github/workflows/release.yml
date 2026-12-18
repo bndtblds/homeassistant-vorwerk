@@ -17,29 +17,7 @@ jobs:
       - name: Verify tag and manifest versions
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          import re
-          from pathlib import Path
-
-          manifest = json.loads(
-              Path("custom_components/vorwerk/manifest.json").read_text(
-                  encoding="utf-8"
-              )
-          )
-          tag_version = os.environ["RELEASE_TAG"].removeprefix("v")
-          if re.fullmatch(r"\d{4}\.\d{2}\.\d+", tag_version) is None:
-              raise SystemExit(
-                  "Release tags must use vYYYY.MM.PATCH without development "
-                  "or branch metadata"
-              )
-          if manifest["version"] != tag_version:
-              raise SystemExit(
-                  f"Tag {tag_version} does not match manifest {manifest['version']}"
-              )
-          PY
+        run: python -m scripts.validate_release
 
   tests:
     runs-on: ubuntu-24.04

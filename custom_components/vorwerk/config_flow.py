@@ -1,7 +1,6 @@
 """Config flow for the Vorwerk Kobold integration."""
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 import pybotvac
@@ -25,9 +24,10 @@ from .const import (
     VORWERK_VR7_ROBOTS,
 )
 from .diagnostics import timed_cloud_call
+from .log import async_configure_version_logging, get_logger
 from .vr7 import VorwerkVr7DiscoveryClient, VorwerkVr7RobotListResponseError
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 DOCUMENTATION_URL = "https://github.com/bndtblds/homeassistant-vorwerk"
 
@@ -68,6 +68,7 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Handle the initial step."""
+        await async_configure_version_logging(self.hass)
         if user_input is not None:
             self._email = user_input[CONF_EMAIL].strip().lower()
             await self.async_set_unique_id(self._email)
@@ -84,6 +85,7 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Handle the OTP code step."""
+        await async_configure_version_logging(self.hass)
         assert self._email is not None
 
         errors: dict[str, str] = {}
