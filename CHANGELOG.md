@@ -25,6 +25,12 @@ This project follows a simplified version of the guidelines from
 ### Fixed
 - Disabled unnecessary polling for VR7 vacuum and battery entities; status,
   battery, and availability continue to update through Companion WebSocket events.
+- Keep existing schedule switch entity IDs when migrating the internal unique ID.
+  If both entries already exist, only the current switch is kept. Update any
+  automations that target the removed legacy switch to use the current ID.
+- Prevented pybotvac from logging private robot and account data during Vorwerk calls.
+- Report rejected robot commands as Home Assistant service errors.
+- Keep supported robots available when another robot is unsupported.
 - Isolated robot initialization and polling failures so one unavailable robot no
   longer prevents other robots in the same account from operating. Unavailable
   robots are retried automatically and recover without reloading the integration.

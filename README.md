@@ -25,7 +25,7 @@ The integration is included in the default HACS store and does not need to be ad
 6. Enter the email address used by the MyKobold app.
 7. Enter the one-time code sent by Vorwerk.
 
-The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account. Robots are updated independently: reachable robots continue to work if another robot is offline. Unavailable robots are retried automatically and recover without reloading the integration.
+The login uses the MyKobold account, not a Vorwerk online-shop account. Home Assistant creates one device for each robot assigned to the account.
 
 ## Features
 
@@ -115,30 +115,7 @@ Before opening a [GitHub issue](https://github.com/bndtblds/homeassistant-vorwer
 
 Before publishing logs, remove email addresses, passwords, one-time codes, access tokens, robot secrets, serial numbers, device IDs, and personal device or room names. Check URLs and response contents too, including messages from `pybotvac`. Logs are not guaranteed to be anonymous.
 
-## Development and versioning
-
-The integration uses calendar versions in `YYYY.M.N` format. `N` is the
-release counter within the month, independent of the type of changes. Months
-use no leading zero, for example `2026.9.1`. The `version`
-field in `custom_components/vorwerk/manifest.json` is the single source of the
-version; do not add runtime Git lookups or separate version files.
-
-Development builds use
-`YYYY.M.N-dev.D+sanitized.branch.name`. Use the actual Git branch name,
-replace characters that are not valid in the version format with dots, and
-increment `D` independently for every branch whenever a new test build is made.
-For example, `feature/vr7-support` starts at
-`2026.12.2-dev.1+feature.vr7-support`, while `fix/auth` starts at
-`2026.12.2-dev.1+fix.auth`. Branch metadata uniquely identifies development
-builds, but does not define an update order between branches. Only the
-development number orders builds from the same branch.
-
-Regular releases are created from `main` and use only `YYYY.M.N`, without a
-development number or branch metadata. Before creating a release, update the
-manifest and changelog, then use an exactly matching `vYYYY.M.N` tag. The
-release workflow rejects development versions, leading-zero or out-of-range
-months, and verifies the tag against the manifest before running tests, HACS
-validation, Hassfest, and release creation.
+Development and contribution guidelines are available in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Credits and license
 
