@@ -40,7 +40,7 @@ async def test_migrate_legacy_schedule_unique_id(
     config_entry: MockConfigEntry,
     robot: MagicMock,
 ) -> None:
-    """Test migration of the legacy schedule unique ID and entity ID."""
+    """Migrate only the legacy unique ID, preserving the existing entity ID."""
     config_entry.add_to_hass(hass)
     registry = er.async_get(hass)
     legacy = create_entry(
@@ -56,11 +56,11 @@ async def test_migrate_legacy_schedule_unique_id(
     )
     await _async_reset_entity_display_names(hass, config_entry, [robot])
 
-    migrated = registry.async_get(legacy.entity_id + "_schedule")
+    migrated = registry.async_get(legacy.entity_id)
     assert migrated is not None
     assert migrated.unique_id == "VR300-1234_schedule"
     assert migrated.name is None
-    assert registry.async_get(legacy.entity_id) is None
+    assert migrated.id == legacy.id
 
 
 async def test_current_schedule_entry_is_preserved(
@@ -81,7 +81,7 @@ async def test_current_schedule_entry_is_preserved(
 
     await _async_migrate_schedule_switch_entities(hass, config_entry, [robot])
 
-    preserved = registry.async_get(current.entity_id + "_schedule")
+    preserved = registry.async_get(current.entity_id)
     assert preserved is not None
     assert preserved.id == current.id
     assert preserved.unique_id == "VR300-1234_schedule"
@@ -133,7 +133,7 @@ async def test_custom_legacy_schedule_with_current_entry(
     robot: MagicMock,
     case: str,
 ) -> None:
-    """Both pre-existing targets must still operate the robot after reload."""
+    """Only the current switch survives a duplicate and responds after reload."""
     config_entry.add_to_hass(hass)
     registry = er.async_get(hass)
     legacy = create_entry(registry, config_entry, "switch", robot.serial)
@@ -148,8 +148,8 @@ async def test_custom_legacy_schedule_with_current_entry(
             current_id, name="Weekday timer", area_id="custom-area"
         )
     if case == "disabled":
-        legacy = registry.async_update_entity(
-            legacy.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        current = registry.async_update_entity(
+            current.entity_id, disabled_by=er.RegistryEntryDisabler.USER
         )
 
     robot.state = {"state": 1, "details": {"charge": 80, "isDocked": True}}
@@ -165,28 +165,27 @@ async def test_custom_legacy_schedule_with_current_entry(
         assert await hass.config_entries.async_reload(config_entry.entry_id)
         await hass.async_block_till_done()
 
-        for target in (legacy, current):
-            if target.disabled:
-                assert hass.states.get(target.entity_id) is None
-                continue
+        assert registry.async_get(legacy.entity_id) is None
+        assert hass.states.get(legacy.entity_id) is None
+        if current.disabled:
+            assert hass.states.get(current_id) is None
+        else:
             await hass.services.async_call(
-                "switch", "turn_on", {"entity_id": target.entity_id}, blocking=True
+                "switch", "turn_on", {"entity_id": current_id}, blocking=True
             )
             robot.enable_schedule.assert_called_once_with()
-            robot.enable_schedule.reset_mock()
             await hass.services.async_call(
-                "switch", "turn_off", {"entity_id": target.entity_id}, blocking=True
+                "switch", "turn_off", {"entity_id": current_id}, blocking=True
             )
             robot.disable_schedule.assert_called_once_with()
-            robot.disable_schedule.reset_mock()
 
         switches = {
             item.entity_id: item.id
             for item in er.async_entries_for_config_entry(registry, config_entry.entry_id)
             if item.domain == "switch"
         }
-        assert switches == {legacy.entity_id: legacy.id, current_id: current.id}
-        assert registry.async_get(legacy.entity_id).disabled_by == legacy.disabled_by
+        assert switches == {current_id: current.id}
+        assert registry.async_get(current_id).disabled_by == current.disabled_by
         assert registry.async_get(current_id).name == current.name
         assert registry.async_get(current_id).area_id == current.area_id
         assert await hass.config_entries.async_unload(config_entry.entry_id)
@@ -214,7 +213,7 @@ async def test_legacy_duplicate_is_removed(
     assert registry.async_get_entity_id(
         "switch", "vorwerk", "VR300-1234_schedule"
     ) is not None
-    assert registry.async_get(current.entity_id + "_schedule") is not None
+    assert registry.async_get(current.entity_id).id == current.id
 
 
 async def test_reset_only_legacy_display_names(

@@ -17,7 +17,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import service
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.util import slugify
 from pybotvac.exceptions import (
     NeatoException,
     NeatoRobotException,
@@ -148,70 +147,23 @@ async def _async_migrate_schedule_switch_entities(
     entry: VorwerkConfigEntry,
     robots: list[Robot],
 ) -> None:
-    """Migrate legacy schedule switch entity registry entries.
-
-    Older releases used the robot serial as the schedule switch unique ID.
-    Update the unique ID independently of any safe default entity ID rename.
-    """
-    entity_registry = er.async_get(hass)
-    switch_entries = [
-        registry_entry
-        for registry_entry in er.async_entries_for_config_entry(
-            entity_registry, entry.entry_id
-        )
-        if registry_entry.domain == "switch" and registry_entry.platform == VORWERK_DOMAIN
-    ]
-
-    entries_by_unique_id = {
-        registry_entry.unique_id: registry_entry for registry_entry in switch_entries
+    """Migrate the unique ID without renaming the user's schedule switch."""
+    registry = er.async_get(hass)
+    switches = {
+        item.unique_id: item
+        for item in er.async_entries_for_config_entry(registry, entry.entry_id)
+        if item.domain == "switch" and item.platform == VORWERK_DOMAIN
     }
-
     for robot in robots:
-        legacy_unique_id = robot.serial
-        current_unique_id = f"{robot.serial}_schedule"
-
-        legacy_entry = entries_by_unique_id.get(legacy_unique_id)
-        current_entry = entries_by_unique_id.get(current_unique_id)
-        default_id = f"switch.{slugify(robot.name)}"
-        if (
-            legacy_entry is not None
-            and current_entry is not None
-            and legacy_entry.entity_id != default_id
-        ):
-            # Either ID may be an automation target, even a generated current ID.
-            # The switch platform binds both existing entries to the same robot.
+        legacy = switches.get(robot.serial)
+        if legacy is None:
             continue
-
-        entry_to_keep = current_entry or legacy_entry
-        if entry_to_keep is None:
-            continue
-
-        update_data: dict[str, Any] = {}
-        if current_entry is None:
-            update_data["new_unique_id"] = current_unique_id
-
-        entity_id = entry_to_keep.entity_id
-        # HA can assign the second ID when both versions were registered.
-        duplicate_default = (
-            legacy_entry is not None
-            and legacy_entry.entity_id == default_id
-            and entity_id == f"{default_id}_2"
-        )
-        target_id = f"{entity_id}_schedule"
-        if (
-            (entity_id == default_id or duplicate_default)
-            and not entity_id.endswith("_schedule")
-            and not entity_registry.async_is_registered(target_id)
-            and hass.states.async_available(target_id)
-        ):
-            update_data["new_entity_id"] = target_id
-        if entry_to_keep.name == robot.name:
-            update_data["name"] = None
-
-        if update_data:
-            entity_registry.async_update_entity(entity_id, **update_data)
-        if current_entry is not None and legacy_entry is not None:
-            entity_registry.async_remove(legacy_entry.entity_id)
+        current_id = f"{robot.serial}_schedule"
+        if current_id in switches:
+            # Keep the current entry and all its settings when both exist.
+            registry.async_remove(legacy.entity_id)
+        else:
+            registry.async_update_entity(legacy.entity_id, new_unique_id=current_id)
 
 
 async def _async_reset_entity_display_names(

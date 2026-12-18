@@ -8,9 +8,9 @@ This project follows a simplified version of the guidelines from
 ## [Unreleased]
 
 ### Fixed
-- Preserve custom schedule switch IDs and avoid conflicts during migration.
-  When a custom legacy switch and a current switch already exist, both
-  automation targets keep working after reload.
+- Keep existing schedule switch entity IDs when migrating the internal unique ID.
+  If both entries already exist, only the current switch is kept. Update any
+  automations that target the removed legacy switch to use the current ID.
 - Prevented pybotvac from logging private robot and account data during Vorwerk calls.
 - Report rejected robot commands as Home Assistant service errors.
 - Keep supported robots available when another robot is unsupported.
