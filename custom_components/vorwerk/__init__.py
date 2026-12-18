@@ -25,7 +25,7 @@ from pybotvac.exceptions import (
 )
 from pybotvac.robot import SUPPORTED_SERVICES, Robot
 from pybotvac.vorwerk import Vorwerk
-from requests import RequestException
+from requests import RequestException, Response
 
 from .const import (
     ACTION,
@@ -56,8 +56,17 @@ from .const import (
     VORWERK_VR7_ROBOT_VENDOR,
     VORWERK_VR7_ROBOTS,
 )
-from .coordinator import VorwerkDataUpdateCoordinator
-from .diagnostics import exception_summary, robot_log_id, timed_robot_call
+from .coordinator import (
+    VorwerkDataUpdateCoordinator,
+    clear_robot_job,
+    robot_job_futures,
+)
+from .diagnostics import (
+    call_pybotvac,
+    exception_summary,
+    robot_log_id,
+    timed_robot_call,
+)
 from .log import async_configure_version_logging, get_logger
 from .vr7 import VorwerkVr7Runtime
 
@@ -322,13 +331,32 @@ def _is_legacy_battery_name(name: str, robot_name: str) -> bool:
     }
 
 
+class _InitialStatusDeferred(Exception):
+    """Skip pybotvac's initial status request while another job is running."""
+
+
+class _DeferredStatusRobot(Robot):
+    """Let pybotvac set up the connection before deferring the first request."""
+
+    _defer_initial_status = True
+
+    def get_robot_state(self) -> Response:
+        if self._defer_initial_status:
+            raise _InitialStatusDeferred
+        return super().get_robot_state()
+
+
 async def _async_create_robots(
     hass: HomeAssistant, robot_configs: list[dict[str, Any]]
 ) -> list[Robot]:
     """Create Robot objects for all configured robots."""
 
-    def create_robot(config: dict[str, Any]) -> Robot:
-        robot = Robot.__new__(Robot)
+    def create_robot(config: dict[str, Any], defer_status: bool) -> Robot | None:
+        robot = (
+            _DeferredStatusRobot.__new__(_DeferredStatusRobot)
+            if defer_status
+            else Robot.__new__(Robot)
+        )
         robot._vorwerk_compatibility_pending = True
         try:
             robot.__init__(
@@ -339,8 +367,11 @@ async def _async_create_robots(
                 name=config[VORWERK_ROBOT_NAME],
                 endpoint=config.get(VORWERK_ROBOT_ENDPOINT, DEFAULT_ENDPOINT),
             )
+        except _InitialStatusDeferred:
+            robot._defer_initial_status = False
         except NeatoUnsupportedDevice:
-            raise
+            _LOGGER.warning("Skipping unsupported Vorwerk %s", robot_log_id(robot))
+            return None
         except (NeatoRobotException, RequestException) as err:
             # pybotvac initializes the robot connection details before its
             # initial state request. Keep the object so its coordinator can
@@ -354,10 +385,28 @@ async def _async_create_robots(
             robot._vorwerk_compatibility_pending = False
         return robot
 
+    async def async_create_robot(config: dict[str, Any]) -> Robot | None:
+        serial = config[VORWERK_ROBOT_SERIAL]
+        jobs = robot_job_futures(hass)
+        previous = jobs.get(serial)
+        if previous is not None and not previous.done():
+            # The replacement keeps its new configuration but must not make
+            # a status request until the previous executor job finishes.
+            return await hass.async_add_executor_job(
+                call_pybotvac, create_robot, config, True
+            )
+
+        future = hass.async_add_executor_job(
+            call_pybotvac, create_robot, config, False
+        )
+        jobs[serial] = future
+        future.add_done_callback(lambda done: clear_robot_job(jobs, serial, done))
+        return await asyncio.shield(future)
+
     try:
-        return await asyncio.gather(
+        results = await asyncio.gather(
             *(
-                hass.async_add_executor_job(create_robot, robot_config)
+                async_create_robot(robot_config)
                 for robot_config in robot_configs
             )
         )
@@ -365,6 +414,11 @@ async def _async_create_robots(
         raise ConfigEntryNotReady(
             f"Unable to connect to Vorwerk robots ({exception_summary(err)})"
         ) from None
+
+    robots = [robot for robot in results if robot is not None]
+    if robot_configs and not robots:
+        raise ConfigEntryNotReady("No supported Vorwerk robots found")
+    return robots
 
 
 class VorwerkRobotState:

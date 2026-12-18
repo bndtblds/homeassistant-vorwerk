@@ -43,6 +43,11 @@ This project follows a simplified version of the guidelines from
   `null`, restoring Companion status and battery updates for affected robots.
 - Added privacy-safe Companion HTTP failure details with status, sanitized
   message, and the wait before the next connection attempt.
+- Prevented pybotvac from logging private robot and account data during Vorwerk calls.
+- Report rejected robot commands as Home Assistant service errors.
+- Keep supported robots available when another robot is unsupported.
+- Prevent overlapping status requests for the same robot after a configuration
+  reload, including the request made when the replacement robot is initialized.
 
 ### Thanks
 Thanks to @jmzg93, the original developer of the Kobold VR7 Home Assistant
