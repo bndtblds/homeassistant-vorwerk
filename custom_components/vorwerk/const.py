@@ -11,6 +11,7 @@ VORWERK_ROBOT_SERIAL = "serial"
 VORWERK_ROBOT_SECRET = "secret"
 VORWERK_ROBOT_TRAITS = "traits"
 VORWERK_ROBOT_ENDPOINT = "endpoint"
+VORWERK_ROBOT_MAP_ID = "map_id"
 
 VORWERK_PLATFORMS = ["vacuum", "switch", "sensor"]
 

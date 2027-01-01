@@ -165,3 +165,50 @@ async def test_custom_cleaning_command_error(coordinator: MagicMock) -> None:
 
     with pytest.raises(HomeAssistantError, match="command failed"):
         await entity.async_custom_cleaning(2, 1, 4)
+
+
+async def test_persistent_map_id_is_used_for_zones(
+    hass: HomeAssistant, coordinator: MagicMock
+) -> None:
+    """The stored map ID is sent when loading zones and cleaning a zone."""
+    entity = VorwerkVacuumEntity(coordinator)
+    entity.hass = hass
+    entity.robot.vorwerk_map_id = "map-1"
+    entity.robot.get_map_boundaries.return_value.json.return_value = {
+        "data": {"boundaries": [{"id": "zone-1", "name": "Kitchen"}]}
+    }
+    entity._async_call_robot_command = AsyncMock()
+    completed = hass.loop.create_future()
+    completed.set_result(entity._load_map_boundaries())
+
+    with patch.object(hass, "async_add_executor_job", return_value=completed):
+        await entity.async_custom_cleaning(2, 1, 4, "kitchen")
+
+    entity.robot.get_map_boundaries.assert_called_with("map-1")
+    entity._async_call_robot_command.assert_awaited_once_with(
+        entity.robot.start_cleaning, 2, 1, 4, "zone-1", "map-1"
+    )
+
+
+async def test_empty_boundaries_are_loaded_again(
+    hass: HomeAssistant, coordinator: MagicMock
+) -> None:
+    """An empty zone list is not cached, so new zones appear without a reload."""
+    entity = VorwerkVacuumEntity(coordinator)
+    entity.hass = hass
+    entity.robot.get_map_boundaries.return_value.json.return_value = {
+        "data": {"boundaries": []}
+    }
+    first = hass.loop.create_future()
+    first.set_result([])
+    second = hass.loop.create_future()
+    second.set_result([{"id": "zone-1", "name": "Kitchen"}])
+
+    with patch.object(
+        hass, "async_add_executor_job", side_effect=[first, second]
+    ) as executor_job:
+        with pytest.raises(ServiceValidationError):
+            await entity._async_resolve_boundary_id("kitchen")
+        assert await entity._async_resolve_boundary_id("kitchen") == "zone-1"
+
+    assert executor_job.call_count == 2
