@@ -16,6 +16,7 @@ from .const import (
     VORWERK_CLIENT_ID,
     VORWERK_DOMAIN,
     VORWERK_ROBOT_ENDPOINT,
+    VORWERK_ROBOT_MAP_ID,
     VORWERK_ROBOT_NAME,
     VORWERK_ROBOT_SECRET,
     VORWERK_ROBOT_SERIAL,
@@ -137,11 +138,17 @@ class VorwerkConfigFlow(config_entries.ConfigFlow, domain=VORWERK_DOMAIN):
             raise VorwerkTokenExchangeError from None
 
         try:
-            return self._session.fetch_robot_list()
+            robots = self._session.fetch_robot_list()
         except VorwerkRobotListResponseError:
             raise
         except (NeatoException, RequestException):
             raise VorwerkRobotListError from None
+
+        for robot in robots:
+            map_id = self._session.fetch_persistent_map_id(robot[VORWERK_ROBOT_SERIAL])
+            if isinstance(map_id, str):
+                robot[VORWERK_ROBOT_MAP_ID] = map_id
+        return robots
 
     def _send_email_otp(self, email: str) -> None:
         """Request an OTP with safe diagnostics."""
@@ -182,6 +189,31 @@ class VorwerkSession(pybotvac.PasswordlessSession):
             self._validate_robot_list_response,
             response,
         )
+
+    def fetch_persistent_map_id(self, serial: str) -> str | None:
+        """Return the first persistent map ID of a robot, if it has one.
+
+        Zone boundaries and zone cleaning need this ID. It can only be read
+        with the account login, so it is fetched once during setup.
+        """
+        try:
+            response = timed_cloud_call(
+                _LOGGER,
+                "persistent map request",
+                self.get,
+                f"{ROBOT_LIST_ENDPOINT}/{serial}/persistent_maps",
+            )
+            maps = response.json()
+        except (NeatoException, RequestException, TypeError, ValueError):
+            _LOGGER.warning("Unable to load persistent maps for a robot")
+            return None
+
+        if not isinstance(maps, list):
+            return None
+        for robot_map in maps:
+            if isinstance(robot_map, dict) and robot_map.get("id") is not None:
+                return str(robot_map["id"])
+        return None
 
     @staticmethod
     def _validate_robot_list_response(response: Any) -> list[dict[str, Any]]:

@@ -117,13 +117,18 @@ class VorwerkVacuumEntity(VorwerkEntity, StateVacuumEntity):
         """Start a custom cleaning run."""
         boundary_id = await self._async_resolve_boundary_id(zone)
 
-        await self._async_call_robot_command(
-            self.robot.start_cleaning,
-            mode,
-            navigation,
-            category,
-            boundary_id,
-        )
+        args: list[Any] = [mode, navigation, category, boundary_id]
+        map_id = self._map_id
+        if boundary_id and map_id:
+            args.append(map_id)
+
+        await self._async_call_robot_command(self.robot.start_cleaning, *args)
+
+    @property
+    def _map_id(self) -> str | None:
+        """Return the persistent map ID stored for this robot, if any."""
+        map_id = getattr(self.robot, "vorwerk_map_id", None)
+        return map_id if isinstance(map_id, str) and map_id else None
 
     async def _async_resolve_boundary_id(self, zone: str | None) -> str | None:
         """Resolve a zone name to a boundary identifier."""
@@ -197,7 +202,8 @@ class VorwerkVacuumEntity(VorwerkEntity, StateVacuumEntity):
                 translation_placeholders={"robot": self.robot.name},
             ) from None
 
-        self._boundaries_loaded = True
+        # Keep retrying while no zones came back, e.g. after new zones were drawn.
+        self._boundaries_loaded = bool(self._robot_boundaries)
 
     def _load_map_boundaries(self) -> list[dict[str, Any]]:
         """Load zone boundaries from the blocking pybotvac API."""
@@ -206,6 +212,7 @@ class VorwerkVacuumEntity(VorwerkEntity, StateVacuumEntity):
             self.robot,
             "get_map_boundaries",
             self.robot.get_map_boundaries,
+            *([self._map_id] if self._map_id else []),
             failures=self.robot_state.diagnostic_failures,
         ).json()
 

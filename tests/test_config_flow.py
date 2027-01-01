@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import call, AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -301,7 +301,10 @@ async def test_setup_multiple_robots_without_traits(hass: HomeAssistant) -> None
     assert entry.state is ConfigEntryState.LOADED
     assert [robot["traits"] for robot in entry.data[VORWERK_ROBOTS]] == [[], []]
     assert len(entry.runtime_data.robots) == 2
-    get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
+    assert get.call_args_list[0] == call(ROBOT_LIST_ENDPOINT)
+    assert all(
+        c.args[0].endswith("/persistent_maps") for c in get.call_args_list[1:]
+    )
     create_robots.assert_awaited_once_with(hass, entry.data[VORWERK_ROBOTS])
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
@@ -528,7 +531,10 @@ def test_successful_login_logs_operations_without_token_metadata(
         patch.object(flow._session, "get", return_value=response) as get,
     ):
         assert flow._fetch_robots("private-email", "private-otp")[0]["traits"] == ["maps"]
-    get.assert_called_once_with(ROBOT_LIST_ENDPOINT)
+    assert get.call_args_list == [
+        call(ROBOT_LIST_ENDPOINT),
+        call(f"{ROBOT_LIST_ENDPOINT}/VR300-1234/persistent_maps"),
+    ]
     assert "Finished Vorwerk OTP token exchange" in caplog.text
     assert "Finished Vorwerk robot list validation" in caplog.text
     for private in (
@@ -536,3 +542,39 @@ def test_successful_login_logs_operations_without_token_metadata(
         "private-email", "private-otp", "VR300-1234", "secret", "Upstairs",
     ):
         assert private not in caplog.text
+
+
+def test_fetch_robots_stores_persistent_map_id() -> None:
+    """The first persistent map ID is stored so zones can be loaded later."""
+    flow = VorwerkConfigFlow()
+    robots_response = MagicMock()
+    robots_response.json.return_value = [_robot_payload()]
+    maps_response = MagicMock()
+    maps_response.json.return_value = [{"id": "map-1", "name": "Home"}]
+    flow._session._token = {"id_token": "id-token"}
+    with (
+        patch.object(flow._session, "fetch_token_passwordless"),
+        patch.object(
+            flow._session, "get", side_effect=[robots_response, maps_response]
+        ),
+    ):
+        robots = flow._fetch_robots("owner@example.com", "123456")
+    assert robots[0]["map_id"] == "map-1"
+
+
+def test_fetch_robots_without_persistent_map_keeps_robot() -> None:
+    """A failing or empty map request must not break setup."""
+    flow = VorwerkConfigFlow()
+    robots_response = MagicMock()
+    robots_response.json.return_value = [_robot_payload()]
+    maps_response = MagicMock()
+    maps_response.json.return_value = []
+    flow._session._token = {"id_token": "id-token"}
+    with (
+        patch.object(flow._session, "fetch_token_passwordless"),
+        patch.object(
+            flow._session, "get", side_effect=[robots_response, maps_response]
+        ),
+    ):
+        robots = flow._fetch_robots("owner@example.com", "123456")
+    assert "map_id" not in robots[0]

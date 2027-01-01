@@ -42,6 +42,7 @@ from .const import (
     VORWERK_DOMAIN,
     VORWERK_PLATFORMS,
     VORWERK_ROBOT_ENDPOINT,
+    VORWERK_ROBOT_MAP_ID,
     VORWERK_ROBOT_NAME,
     VORWERK_ROBOT_SECRET,
     VORWERK_ROBOT_SERIAL,
@@ -254,6 +255,7 @@ async def _async_create_robots(
             else Robot.__new__(Robot)
         )
         robot._vorwerk_compatibility_pending = True
+        robot.vorwerk_map_id = config.get(VORWERK_ROBOT_MAP_ID)
         try:
             robot.__init__(
                 serial=config[VORWERK_ROBOT_SERIAL],
